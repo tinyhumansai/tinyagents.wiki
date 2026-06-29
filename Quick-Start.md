@@ -1,32 +1,57 @@
 # Quick Start
 
-This page covers the shortest path from checkout to a running TinyAgents graph.
+The shortest path from zero to a running TinyAgents graph, plus the crate layout
+you will navigate as you go deeper. TinyAgents is a recursive language-model
+(RLM) harness for Rust — see [Recursion and RLM](Recursion-and-RLM) for what
+that means once you are up and running.
 
-## Install From Git
+## Install From crates.io
 
-Until the crate is published, depend on the repository directly:
-
-```toml
-[dependencies]
-tinyagents = { git = "https://github.com/tinyhumansai/rustagents" }
-```
-
-For local development inside this repository:
+Add the crate to your project. The default build is offline (no hosted
+providers, no network):
 
 ```toml
 [dependencies]
-tinyagents = { path = "." }
+tinyagents = "0.1"
 ```
 
-## Clone And Test
+### Enable hosted providers
+
+Hosted model providers live behind the `openai` Cargo feature. Enable it to use
+OpenAI and OpenAI-compatible endpoints:
+
+```toml
+[dependencies]
+tinyagents = { version = "0.1", features = ["openai"] }
+```
+
+Then export your key (and optionally point at a different model or base URL):
 
 ```sh
-git clone git@github.com:tinyhumansai/rustagents.git
-cd rustagents
+export OPENAI_API_KEY=...
+export OPENAI_MODEL=gpt-4.1-mini          # optional
+export OPENAI_BASE_URL=https://api.openai.com/v1   # optional
+```
+
+The same feature powers other providers (Anthropic, Ollama, DeepSeek, Groq,
+xAI, OpenRouter, Together, Mistral, and compatible endpoints) through provider
+specs and helper constructors. See [Providers](Providers).
+
+- crates.io: <https://crates.io/crates/tinyagents>
+- docs.rs: <https://docs.rs/tinyagents>
+
+## Clone, Test, And Run
+
+To work against the source or run the bundled examples, clone the canonical
+repository:
+
+```sh
+git clone https://github.com/tinyhumansai/tinyagents.git
+cd tinyagents
 cargo test
 ```
 
-Useful local checks:
+Useful local checks (these mirror CI):
 
 ```sh
 cargo fmt --check
@@ -35,15 +60,16 @@ cargo build --all-targets
 cargo test
 ```
 
-## Run The Local Graph Example
+### Run the local graph example
 
-The local graph example does not need provider credentials:
+The basic graph example needs no provider credentials and runs fully offline:
 
 ```sh
 cargo run --example basic_graph
 ```
 
-It builds a two-node graph:
+It threads typed Rust state through a small two-node graph, routes conditionally
+after the `agent` node, and exits when the state no longer needs the tool:
 
 ```mermaid
 flowchart TD
@@ -53,33 +79,49 @@ flowchart TD
     Agent -->|done| End((END))
 ```
 
-The graph threads typed Rust state through each node, uses conditional routing
-after the `agent` node, and exits when the state no longer needs the tool.
+### Run an OpenAI-backed example
 
-## Run An OpenAI-Backed Example
+OpenAI-backed examples need the `openai` feature and `OPENAI_API_KEY`:
 
 ```sh
 export OPENAI_API_KEY=...
 cargo run --features openai --example openai_chat
 ```
 
-Optional environment variables:
+Other offline examples include `complex_graph`, `durable_graph`, and
+`agent_loop_tools`; other hosted examples include `openai_tools`,
+`openai_structured`, `openai_graph_agent`, `orchestrator_subagents`,
+`openai_self_blueprint`, and `rag_blueprint`. See [Examples](Examples).
 
-```sh
-export OPENAI_MODEL=gpt-4.1-mini
-export OPENAI_BASE_URL=https://api.openai.com/v1
-```
+## Crate Layout: The Five Surfaces
 
-The OpenAI feature also powers OpenAI-compatible providers through provider
-specs and helper constructors. See [Providers](Providers).
+TinyAgents is organized around five surfaces. Knowing where each lives makes the
+source easy to navigate:
 
-## Repository Layout
+- `src/harness/` — **Harness**: provider-neutral model calls, typed tools,
+  middleware, structured output, streaming, usage/cost, retry/limits, cache,
+  memory/embeddings, sub-agents, steering, summarization, and testkit doubles.
+- `src/graph/` — **Graph runtime**: durable typed state graphs with `START`/
+  `END`, nodes, edges, conditional routing, commands, `Send` fanout,
+  reducers/channels, checkpoints, interrupts, subgraphs, and topology export.
+- `src/registry/` — **Registry**: the named capability catalog (models, tools,
+  agents, graphs, stores, middleware, policy) that `.rag`/`.ragsh` bind by name.
+- `src/language/` — **Expressive language `.rag`**: declarative, side-effect-free
+  blueprints that compile (lexer → parser → compiler) into the same runtime.
+- `src/repl/` — **REPL language `.ragsh`**: imperative, capability-bound
+  interactive orchestration — the RLM/CodeAct loop surface.
 
-- `src/graph/`: durable graph runtime.
-- `src/harness/`: model, tool, middleware, event, usage, provider, and testkit
-  primitives.
-- `src/language/`: `.rag` parsing, compiling, and registry binding.
-- `src/registry/`: capability catalog and model catalog.
-- `examples/`: runnable examples.
-- `docs/spec/`: contributor-facing system specification.
-- `wiki/`: GitHub wiki source, tracked as a submodule.
+Supporting paths:
+
+- `examples/` — runnable examples (offline and OpenAI-backed).
+- `docs/spec/` — contributor-facing system specification.
+- `wiki/` — this GitHub wiki source.
+
+## Next Steps
+
+- [Recursion and RLM](Recursion-and-RLM) — the execution model that makes
+  TinyAgents an RLM harness, with the concrete recursive surfaces and research
+  lineage.
+- [Examples](Examples) — work through the runnable examples, including the
+  self-authoring `.rag` blueprint demos.
+- [Architecture](Architecture) — how the five surfaces compose end to end.
