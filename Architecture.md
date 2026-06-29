@@ -6,22 +6,52 @@ systems fit naturally in Rust.
 
 ## Layered Model
 
-```mermaid
-flowchart TD
-    App[Application Code]
-    App --> Graph[Graph Runtime]
-    App --> Harness[Agent Harness]
-    Graph --> Harness
-    Harness --> Providers[Provider Adapters]
-    Harness --> Tools[Typed Tools]
-    Harness --> Middleware[Middleware]
-    Harness --> Events[Events, Usage, Cost]
-    Registry[Registry] --> Graph
-    Registry --> Harness
-    Rag[.rag Source] --> Compiler[Parser and Compiler]
-    Compiler --> Registry
-    Compiler --> Graph
-    Ragsh[.ragsh REPL] --> Registry
+```text
+                              author / inspect
+                         +------------------------+
+                         | .rag workflow source   |
+                         | .ragsh REPL commands   |
+                         +-----------+------------+
+                                     |
+                                     v
+                         +------------------------+
+                         | Parser and compiler    |
+                         | syntax -> blueprint    |
+                         +-----------+------------+
+                                     |
+                                     v
++----------------+       +------------------------+       +----------------+
+| Application    |------>| Capability Registry    |<------| Model Catalog  |
+| Rust builders  |       | names -> capabilities  |       | prices/profile |
++-------+--------+       +-----------+------------+       +----------------+
+        |                            |
+        |                            v
+        |                +------------------------+
+        +--------------->| Graph Runtime          |
+                         | state | reducers       |
+                         | nodes | routes | runs  |
+                         +-----------+------------+
+                                     |
+                                     v
+                         +------------------------+
+                         | Agent Harness          |
+                         | prompts | context      |
+                         | tools | middleware     |
+                         | events | usage | retry |
+                         +-----+------------+-----+
+                               |            |
+                               v            v
+                    +----------------+  +----------------+
+                    | Provider       |  | Tool Registry  |
+                    | Adapters       |  | typed schemas  |
+                    +-------+--------+  +-------+--------+
+                            |                   |
+                            v                   v
+                    +----------------+  +----------------+
+                    | OpenAI         |  | Local systems  |
+                    | Anthropic      |  | APIs, stores   |
+                    | Ollama, etc.   |  | side effects   |
+                    +----------------+  +----------------+
 ```
 
 ## Harness
@@ -86,13 +116,23 @@ topology instead of arbitrary host code.
 
 The expected flow is:
 
-```mermaid
-flowchart LR
-    Source[.rag source] --> Parse[Parse]
-    Parse --> Compile[Compile blueprint]
-    Compile --> Bind[Bind registry capabilities]
-    Bind --> Graph[Compiled graph]
-    Graph --> Run[Execute]
+```text
+.rag source
+    |
+    v
+parse source
+    |
+    v
+compile blueprint
+    |
+    v
+bind registry capabilities
+    |
+    v
+compiled graph
+    |
+    v
+execute run
 ```
 
 ## REPL Language
