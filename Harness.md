@@ -205,6 +205,11 @@ token-bucket `RateLimiter`.
   `CacheLayoutEvent`) make the stable prompt prefix explicit so middleware that
   edits model-visible prompt segments can be detected
   (`is_prefix_stable_against`). `CachePolicy` gates both behaviors.
+  `thread_id` should be propagated through parent agents, sub-agents, subgraphs,
+  and nested harness calls so provider caches see one stable logical
+  conversation. Provider adapters may map that stable identity into required
+  cache/user headers when a backend, such as Fireworks-style prefix caching,
+  requires explicit cache attribution.
 
 ## Memory, embeddings, retrieval (`memory`, `embeddings`)
 
@@ -238,12 +243,18 @@ the recursion tree:
   child input is read from the `SUBAGENT_INPUT_FIELD` (`"input"`) argument. Depth
   is fixed at construction (`with_parent_depth`) because the `Tool` trait gives
   `call` no live parent context.
+- When a sub-agent invoked through `SubAgentTool` hits a child run limit
+  (`max_model_calls`, `max_tool_calls`, wall-clock timeout, or depth), the tool
+  returns an error `ToolResult` telling the parent orchestrator the delegated
+  agent hit its limit. The parent run can continue and decide whether to narrow,
+  split, retry, or report the task instead of mistaking the child limit for a
+  completed answer.
 - `SubAgentSession` keeps the *same* sub-agent alive across turns, accumulating a
   transcript (post-completion reuse, e.g. human-in-the-loop). Each reuse emits
   `SubAgentReused`.
 
 Depth is bounded by `RunLimits::max_depth`; overrunning it yields
-`SubAgentError::SubAgentDepth`. The graph analogue is `graph::subgraph`
+`TinyAgentsError::SubAgentDepth`. The graph analogue is `graph::subgraph`
 (`SubAgentNode`), where a node embeds another compiled graph with the same depth
 tracking.
 
