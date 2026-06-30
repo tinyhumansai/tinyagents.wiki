@@ -12,17 +12,24 @@ providers, no network):
 
 ```toml
 [dependencies]
-tinyagents = "0.1"
+tinyagents = "1"
 ```
 
-### Enable hosted providers
+### Optional features
 
-Hosted model providers live behind the `openai` Cargo feature. Enable it to use
-OpenAI and OpenAI-compatible endpoints:
+Three Cargo features gate the heavier optional backends — all are off by
+default, so the base build stays small and offline:
+
+- `openai` — the hosted OpenAI (and OpenAI-compatible) Chat Completions provider.
+- `sqlite` — the embedded `SqliteCheckpointer` durable graph checkpoint backend.
+- `repl` — the embedded Rhai-backed `.ragsh` session runtime.
+
+Enable the ones you need. For example, hosted providers plus durable SQLite
+checkpoints:
 
 ```toml
 [dependencies]
-tinyagents = { version = "0.1", features = ["openai"] }
+tinyagents = { version = "1", features = ["openai", "sqlite"] }
 ```
 
 Then export your key (and optionally point at a different model or base URL):
@@ -88,10 +95,11 @@ export OPENAI_API_KEY=...
 cargo run --features openai --example openai_chat
 ```
 
-Other offline examples include `complex_graph`, `durable_graph`, and
-`agent_loop_tools`; other hosted examples include `openai_tools`,
-`openai_structured`, `openai_graph_agent`, `orchestrator_subagents`,
-`openai_self_blueprint`, and `rag_blueprint`. See [Examples](Examples).
+Other offline examples include `complex_graph`, `durable_graph`,
+`agent_loop_tools`, `rag_blueprint`, and `subconscious_loop` (a fully offline
+autonomous closed-loop agent with a subconscious steering layer); hosted
+examples include `openai_tools`, `openai_structured`, `openai_graph_agent`,
+`orchestrator_subagents`, and `openai_self_blueprint`. See [Examples](Examples).
 
 ## Crate Layout: The Five Surfaces
 

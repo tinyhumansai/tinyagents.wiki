@@ -17,8 +17,8 @@ cargo run --features openai --example <name>
 ```
 
 The default build is **offline**: `basic_graph`, `complex_graph`,
-`durable_graph`, `agent_loop_tools`, and `rag_blueprint` run with no key and no
-feature flag.
+`durable_graph`, `agent_loop_tools`, `rag_blueprint`, and `subconscious_loop`
+run with no key and no feature flag.
 
 ---
 
@@ -206,6 +206,33 @@ diagnostic and the offending source instead of panicking.
 through the same registry-bound compiler path and runs on the same runtime the
 model is already executing in. The harness describes and re-enters itself, with
 the capability allowlist as the policy gate.
+
+## 12. `subconscious_loop` (offline)
+
+```sh
+cargo run --example subconscious_loop
+```
+
+A multi-file example (under `examples/subconscious_loop/`) that maps a
+LangGraph-style **autonomous closed-loop harness with a dedicated subconscious
+layer** onto the typed graph runtime, kept fully deterministic so it runs offline
+and under `cargo test`. The graph models three cognitive tiers — a *quick* layer
+(`frontend_agent` turns channel payloads into macro instructions, then compiles
+the final response), a *reasoning* layer (`agent_execution` does mock retrieval
+from long-term memory, simulates sub-agent execution, extracts semantic traces,
+emits a sequential world-state diff, and decides whether to escalate), and a
+*subconscious* layer (`subconscious_eval` consumes gated world summaries and
+emits a short steering directive, then resets the trigger). A
+`summarization_gate` compresses diffs and a `context_manager_hook` evicts
+semantic history into a mock vector store when `context_utilization` crosses a
+threshold. Nodes return a `StatePatch` merged through a `ClosureStateReducer`
+rather than overwriting state. The matching integration tests live in
+`tests/e2e_subconscious_loop_example.rs`.
+
+**Recursive concept:** *a runtime that steers itself.* A bounded loop feeds its
+own compressed world-state back into a subconscious node that emits steering for
+the next cycle — recursion as a self-regulating control loop over durable graph
+state, all without a network call.
 
 ---
 

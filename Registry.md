@@ -41,28 +41,32 @@ process exits):
   | `Model` | `Arc<dyn ChatModel<State>>` | executable handle |
   | `Tool` | `Arc<dyn Tool<State>>` | executable handle |
   | `Graph` | `Blueprint` (a `.rag` graph) | serializable value |
+  | `Agent` | `Arc<dyn HarnessAgent>` | executable handle |
   | `Router` | name-only descriptor | presence only |
   | `Reducer` | name-only descriptor | presence only |
   | `Store` | name-only descriptor | reserved |
-  | `Agent` | name-only descriptor | reserved |
 
 - `ComponentMetadata { id, kind, description, tags, aliases }` — discovery / UI
   metadata. Every registration records one (even name-only ones, where the
   description and tags start empty); it is the **source of truth for presence**.
 
 > The broader registry *spec* (`docs/modules/registry/README.md`) anticipates
-> first-class stores, middleware, listeners, and an event bus. Today those are
-> reserved name-only kinds or live in the harness; document and use what exists.
+> first-class stores, middleware, listeners, and an event bus. Today the `Store`
+> kind is a reserved name-only kind and the rest live in the harness; document
+> and use what exists. (`Agent`, by contrast, is now an executable kind — see
+> below.)
 
 ### The capability registry (`registry::capability`)
 
 `CapabilityRegistry<State = ()>` is the name-addressable catalog. It is generic
 over the application `State` because models and tools are generic over it;
 `State = ()` is the common stateless default. Storage is partitioned by kind:
-models and tools keep executable handles, graphs keep a serializable
-`Blueprint`, and routers/reducers (plus the reserved store/agent kinds) are
-name-only descriptors. The `meta` map — keyed by `(kind, canonical name)` — is
-the uniform presence index behind `has` and `names`.
+models, tools, and executable agents keep live handles, graphs keep a
+serializable `Blueprint`, and routers/reducers (plus the reserved store kind)
+are name-only descriptors. (Agents are state-decoupled — they receive a mapped
+prompt, not the registry's `State` — so the agent map is independent of the
+`State` generic.) The `meta` map — keyed by `(kind, canonical name)` — is the
+uniform presence index behind `has` and `names`.
 
 It is intentionally **distinct** from the harness' per-run `ModelRegistry` and
 `ToolRegistry` (which are executable stores). The `CapabilityRegistry` is the
@@ -75,24 +79,31 @@ let mut reg = CapabilityRegistry::<()>::new();
 reg.register_model("gpt-4o", model)?;     // duplicate name -> error
 reg.register_tool(tool)?;                  // keyed by Tool::name()
 reg.register_graph_blueprint("triage", blueprint)?;
+reg.register_agent(agent)?;                // keyed by HarnessAgent::name()
 reg.register_router("route_by_intent")?;   // name-only descriptor
 reg.register_reducer("append_messages")?;  // name-only descriptor
 reg.alias(ComponentKind::Model, "fast", "gpt-4o")?;
 ```
 
 - `register_*` fails with `TinyAgentsError::DuplicateComponent` if the
-  `(kind, name)` pair already exists; the `replace_*` variants overwrite while
-  preserving any richer metadata already attached.
+  `(kind, name)` pair already exists; the `replace_*` variants
+  (`replace_model` / `replace_tool` / `replace_graph_blueprint` /
+  `replace_agent`) overwrite while preserving any richer metadata already
+  attached.
+- `register_agent(agent)` registers an executable `Arc<dyn HarnessAgent>` keyed
+  by its own `name()`; a `SubAgentNode` resolves it (via `agent(name)`, below) to
+  delegate a graph step to a model-driven agent loop.
 - `register_descriptor(kind, name)` backs the name-only kinds and is exposed for
-  the reserved `Store` / `Agent` kinds.
+  the reserved `Store` kind.
 - `alias(kind, alias, target)` declares an alternate name; it validates the
   target exists and the alias is free, then records the alias on the target's
   metadata for discovery.
 
 **Looking things up:**
 
-`model(name)`, `tool(name)`, and `graph_blueprint(name)` resolve a name *or one
-alias hop* to a live handle/blueprint via `resolve_name`. `has(kind, name)`
+`model(name)`, `tool(name)`, `graph_blueprint(name)`, and `agent(name)` resolve a
+name *or one alias hop* to a live handle/blueprint via `resolve_name`.
+`has(kind, name)`
 answers presence, `names(kind)` lists canonical names (sorted), and
 `names_including_aliases(kind)` lists canonical names *and* aliases — the exact
 set declarative source may reference. `metadata(kind, name)` returns the
@@ -155,13 +166,16 @@ and request validation *before* a provider call. A checked-in seed snapshot
 
 - `ModelCatalog::seed()` loads the bundled snapshot; `from_json` / `from_snapshot`
   load a custom one. `get(provider, model_id)` and `get_by_model_id(model_id)`
-  resolve an entry by exact id or alias.
+  resolve an entry by exact id or alias; `snapshot()` exposes the raw
+  `ModelCatalogSnapshot` and `models()` the full entry slice.
 - `ModelCatalogSnapshot` carries `schema_version`, `snapshot_id`, `created_at`,
-  `currency`, `unit`, provenance `sources` (name / url / `retrieved_at`), and the
-  `models` list.
+  `currency`, `unit`, an optional `description`, provenance `sources` (name / url
+  / `retrieved_at`), and the `models` list.
 - `ModelCatalogEntry` describes one model: `provider`, `model_id`, `aliases`,
   `mode`, `max_input_tokens` / `max_output_tokens`, optional `deprecation_date`,
-  `pricing`, `capabilities`, and per-row `source` provenance.
+  `pricing`, `capabilities`, a `source` identifier with optional `source_url`,
+  and a `raw` JSON `Value` that preserves the upstream payload verbatim for
+  fields not modeled above.
 - `ModelPricing` gives per-token input/output prices plus cache-read,
   cache-creation, audio, and reasoning rates.
 - `ModelCapabilities` is the feature matrix: `streaming`, `tool_calling`,

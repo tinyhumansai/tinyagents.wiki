@@ -28,6 +28,9 @@ type names under `src/harness/` and links to the matching design note under
 | `agent_loop` | Default model→tool→model loop | — |
 | `runtime` | `AgentHarness` facade + `RunPolicy` | — |
 | `context` | `RunConfig`, `RunContext`, depth/limit tracking | [context.md](../docs/modules/harness/context.md) |
+| `message` | Typed `Message` / `ContentBlock` chat shapes | — |
+| `ids` | Typed `RunId`/`ThreadId`/`CallId`/… identifiers | — |
+| `prompt` | Prompt templates + cache-segmented `PromptBuilder` | [prompt.md](../docs/modules/harness/prompt.md) |
 | `model` | Provider-neutral `ChatModel`, requests, responses, streams | [model.md](../docs/modules/harness/model.md) |
 | `providers` | Feature-gated provider adapters (`MockModel`, `OpenAiModel`) | — |
 | `tool` | Typed tool trait, schemas, registry | [tool.md](../docs/modules/harness/tool.md) |
@@ -42,6 +45,7 @@ type names under `src/harness/` and links to the matching design note under
 | `embeddings` | Embedding models, vector stores, retrievers | [embeddings.md](../docs/modules/harness/embeddings.md) |
 | `store` | Pluggable persistence backends | [store.md](../docs/modules/harness/store.md) |
 | `events` | Typed event stream + run status | [observability.md](../docs/modules/harness/observability.md) |
+| `observability` | Durable journals, status stores, sinks, latency metrics | [observability.md](../docs/modules/harness/observability.md) |
 | `subagent` | Agents-as-tools, reusable sessions | [subagent-steering.md](../docs/modules/harness/subagent-steering.md) |
 | `steering` | Typed runtime control of running agents | [subagent-steering.md](../docs/modules/harness/subagent-steering.md) |
 | `summarization` | Context-window-aware compaction | [summarization.md](../docs/modules/harness/summarization.md) |
@@ -266,7 +270,8 @@ human UI, a graph supervisor, or a test — holds a cloneable `SteeringHandle`,
 calls `send(command)`, and the loop `drain`s pending commands at a **safe
 checkpoint** (before each model call). Commands are `SteeringCommand`: `Pause`,
 `Resume`, `Cancel`, `InjectMessage`, `Redirect { instruction }`, and
-`SetMetadata`. Each is gated by a `SteeringPolicy` allowlist
+`SetMetadata`. Each command reports its `SteeringCommandKind` (via `kind()`),
+which a `SteeringPolicy` allowlist checks
 (`SteeringPolicy::new` permits nothing by default; `allow_all` for tests), and a
 disallowed command is rejected with `TinyAgentsError::Steering`. Applying a batch
 yields a `SteeringOutcome` (`Continue` / `Pause` / `Cancel`). Commands are
@@ -290,12 +295,57 @@ instead of blowing the parent's budget.
 ## Events and run status (`events`)
 
 `events` is the observability spine. `AgentEvent` enumerates lifecycle
-boundaries (run, model, tool, middleware, sub-agent, retry, custom). Events flow
+boundaries — run, model (incl. `ModelDelta`), tool, middleware, sub-agent,
+cache hit/miss, retry/rate-limit/fallback, route selection, usage/cost,
+limit-reached (`LimitKind`), memory, and compression. Events flow
 through an `EventSink` to `EventListener`s (e.g. `RecordingListener`), are
 journaled in an `EventJournal` (with `replay_from(offset)`), and the run's
 overall state is `HarnessRunStatus`. Because child runs share the parent's
 `EventSink`, a single stream shows the *entire recursion tree* — parent and child
 model/tool/sub-agent events interleaved with correct `depth` annotations.
+
+## Durable observability (`observability`)
+
+While `events` is the *in-memory* spine, `harness::observability` is the
+**durable** side that a journal or external trace needs without a live broadcast.
+`AgentObservation` wraps each `AgentEvent` with the correlation metadata a trace
+backend needs — `event_id`, `run_id`, `parent_run_id` / `root_run_id` lineage,
+the stream `offset`, and a `ts_ms` wall-clock timestamp — so the whole recursion
+tree can be reconstructed off-process. Persistence is pluggable: the
+`HarnessEventJournal` trait (`InMemoryEventJournal`, `StoreEventJournal<A>` over
+an `AppendStore`) durably records observations, and the `HarnessStatusStore`
+trait (`InMemoryStatusStore`) snapshots `HarnessRunStatus`. Sinks compose over an
+`EventSink`: `FanOutSink` (multiplex), `RedactingSink` (scrub sensitive fields),
+`JournalSink` (write through to a journal), and `JsonlSink` (append JSONL).
+`AgentLatencyMetrics::from_record(...)` summarizes a run's timing —
+`run_elapsed_ms`, per-call `AgentCallLatency` lists, and `total_model_ms` /
+`max_model_ms` / `total_tool_ms` / `max_tool_ms` roll-ups — turning the event
+record into measurable latency across the subtree.
+
+## Messages and typed identifiers (`message`, `ids`)
+
+`harness::message` owns the chat shapes the loop carries: `Message`
+(`SystemMessage`, `UserMessage`, `AssistantMessage`, `ToolMessage`), the
+`ContentBlock` enum (with `ImageRef` for multimodal content), and `MessageDelta`
+for streaming. `harness::ids` defines the newtype identifiers that thread
+parent/child lineage through every layer — `RunId`, `ThreadId`, `CallId`,
+`EventId`, `ComponentId`, `GraphId`, `NodeId`, `TaskId`, `SessionId`, `CellId`,
+`CheckpointId`, and `InterruptId` — plus the `ExecutionStatus` and `HarnessPhase`
+enums. Stable typed ids are what let usage, events, and caches all agree on
+*which* run in the recursion tree they describe.
+
+## Prompt templates and cache-segmented prompts (`prompt`)
+
+`harness::prompt` builds model-visible prompts deterministically. `PromptTemplate`
+renders `{{var}}` substitutions (`render`, `render_system`, `render_user`,
+`render_assistant`) with a `TemplateRole`, and `MessagesTemplate` renders an
+ordered multi-message conversation. `PromptBuilder` assembles a request out of
+named, ordered segments — `push_system`, `push_tools_segment`,
+`push_instructions`, `push_history`, and `push_volatile` — then `build(tail)`
+emits a `ModelRequest`. Because the stable segments come before the volatile
+ones, `fingerprint()` identifies the cacheable prefix, which is exactly what the
+`PromptCacheLayout` machinery in [`cache`](#cache-cache) needs to keep a
+provider's prompt/KV cache stable across turns.
 
 ## Testkit (`testkit`)
 

@@ -22,7 +22,7 @@ exposes exactly one such feature:
 ```toml
 # Cargo.toml
 [dependencies]
-tinyagents = { version = "0.1", features = ["openai"] }
+tinyagents = { version = "1", features = ["openai"] }
 ```
 
 The `openai` feature pulls in `reqwest` and compiles
@@ -203,6 +203,19 @@ OpenAI, `claude` → Anthropic, `deepseek` → DeepSeek, `grok` → xAI,
 Prefer explicit `ProviderSpec` values in production. Inference is convenient for
 configuration files, examples, `.rag` blueprints, and interactive `.ragsh`
 sessions where the model string is the only user input.
+
+## Capability profiles and the model registry
+
+Provider constructors produce executable models; the *resolution* layer in
+`harness::model` decides which model a run actually uses. A `ModelProfile`
+records what a model can do (modalities, tool calling, native structured output,
+streaming tool-call chunks), letting the harness reject impossible requests
+before a network call and pick capability-satisfying fallbacks — it is not a
+pricing table. A `ModelRegistry` binds named models for a `State`, and a
+`ResolvedModel` is the durable record of which registry name was selected for a
+call (carrying the originally requested value and a `ModelResolutionSource`).
+See [Harness](Harness.md) and [Registry](Registry.md) for how profiles, the
+registry, and resolution drive model selection across a recursive run.
 
 ## See also
 

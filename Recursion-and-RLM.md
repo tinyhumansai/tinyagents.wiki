@@ -69,8 +69,8 @@ grounded in a real module below.
 
 | # | Mechanism | Where | Recursion shape |
 |---|-----------|-------|-----------------|
-| 1 | Sub-agents | `harness::subagent` | agent → agent (as a tool) |
-| 2 | Depth tracking + policy | `harness::context`, `harness::limits` | bounded recursion tree |
+| 1 | Sub-agents (harness + graph node) | `harness::subagent`, `graph::subagent_node` | agent → agent (as a tool or graph node) |
+| 2 | Depth tracking + recursion policy | `harness::context`, `harness::limits`, `graph::recursion` | bounded, observable run tree |
 | 3 | Subgraphs | `graph::subgraph`, `graph::compiled` | graph → graph |
 | 4 | `.ragsh` REPL | `repl` | model → REPL → sub-model/agent/graph |
 | 5 | Self-authoring | `language`, examples | model → `.rag` → runtime it runs in |
@@ -161,13 +161,40 @@ invoked with a shared `EventSink` — via `SubAgent::invoke_with_events` or
 parent sink, so one observer sees the **entire nested tree** of runs, usage, and
 cost rolled up to the parent.
 
-**Parent / root run identity (graph form).** The graph-level sub-agent design
-(`docs/modules/graph/subagents-recursion.md`) specifies that a graph-embedded
-sub-agent node creates a child `run_id`, **preserves `root_run_id`**, and sets
-`parent_run_id` to the embedding graph node, forwarding child events, usage, and
-cost into the parent's rollups and checkpoints. The harness-level primitive
-above implements the depth-tracked recursion today; the graph `SubAgentNode`
-with explicit parent/root ids is the documented target it lowers into.
+**Parent / root run identity (graph form).** The graph-embedded sub-agent node
+is implemented in [`graph::subagent_node`](Graph-Runtime.md). `subagent_node(...)`
+lowers a `SubAgentNode` (an agent `ComponentId` plus an `InputMapper`, an
+`OutputMapper`, and a `SubAgentPolicy`) and a `CapabilityRegistry` into an
+ordinary graph `Handler`: it resolves the agent by name, creates a **distinct
+child `run_id` that preserves the run tree's `root_run_id`** and is **parented to
+the enclosing graph run**, applies timeout / retry / `SubAgentBudget` policy,
+maps the child output back into the parent update, records the child run (with
+its usage) onto the parent execution rollup, and forwards the child's harness
+events onto the node's event sink. `HarnessSubAgent` adapts a harness `SubAgent`
+into a registry-storable `HarnessAgent` so the same primitive from section 3 can
+back a graph node. The design notes live in
+`docs/modules/graph/subagents-recursion.md`.
+
+**The recursion stack and run tree (graph form).** `graph::recursion` makes the
+run tree a first-class, serializable value. A `RecursionStack` holds the chain of
+`RecursionFrame`s (each carries `graph_id`, optional `node_id`, `run_id`,
+`namespace`, `depth`, and the `parent` run id) from the root run down to the
+currently executing run, bounded by a `RecursionPolicy` with **three independent
+caps**:
+
+- `max_depth` (default `25`) bounds run-tree depth; pushing past it fails with
+  `TinyAgentsError::SubAgentDepth`.
+- `max_visits_per_node` (default unset) optionally bounds how many times one node
+  may activate within a run, failing with `TinyAgentsError::NodeVisitLimit`.
+- `max_total_steps` (default `1000`) bounds super-steps per run, failing with
+  `TinyAgentsError::RecursionLimit`.
+
+After a run completes, a `RunTree` (`run_id`, `root_run_id`, optional
+`parent_run_id`, and the `children: Vec<ChildRun>` spawned from its nodes) is the
+after-the-fact summary a caller reads; child runs are accumulated through a
+`ChildRunSink`. This is the graph-level counterpart to the harness `RunLimits`
+depth cap (section 3) — the two enforce recursion bounds at the graph-step and
+agent-loop layers respectively.
 
 ---
 
@@ -245,11 +272,16 @@ run triage_graph "<intermediate result>"      # graph driven from the REPL
 show vars                                      # inspect accumulated state
 ```
 
-The command grammar (`help`, `quit`, `load`, `compile`, `run`, `set`, `get`,
-`show`, `call`) and `ReplSession`/`CapabilityPolicy` types are the milestone-R1
-skeleton; wiring to the live harness/graph runtime is staged across later
-milestones. The *shape* — values + capability-bound sub-calls + iteration — is
-the RLM loop.
+Two REPL surfaces exist. The line-oriented command grammar (`help`, `quit`,
+`load`, `compile`, `run`, `set`, `get`, `show`, `call`) over the simple
+`repl::ReplSession` remains a skeleton. The *wired* surface is the Rhai-backed
+`repl::session::ReplSession` (behind the `repl` Cargo feature): session
+variables are JSON values and recursive sub-calls are real function built-ins —
+`model_query`, `tool_call`, `agent_query`, `graph_run` (and `*_batched`
+variants) — each bounded by a `ReplPolicy` allowlist and bridged to the live
+harness/graph runtime. Either way the *shape* — values + capability-bound
+sub-calls + iteration — is the RLM loop. See
+[REPL Language (.ragsh)](REPL-Language-RAGSH) for the full surface.
 
 ---
 

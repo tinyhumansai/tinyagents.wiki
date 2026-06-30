@@ -70,13 +70,21 @@ Key builder methods:
 | --- | --- |
 | `add_node(id, handler)` | Register an async node returning `Result<NodeResult<Update>>`. |
 | `add_edge(from, to)` | Static, unconditional edge. |
+| `add_sequence(nodes)` | Chain an iterator of node ids with static edges. |
+| `add_waiting_edge(from, to)` | Barrier/fan-in edge: `to` waits until all its predecessors complete. |
 | `set_entry(node)` / `set_finish(node)` | `START → node` / `node → END`. |
 | `add_conditional_edges(from, router, routes)` | Router closure → label table. |
 | `mark_command_routing(node)` | Node routes only via `Command.goto`. |
+| `with_command_destinations(node, dests)` | Advisory `goto` target hints surfaced in the export. |
+| `with_node_kind(node, kind)` / `with_node_metadata(node, k, v)` | Behavior-free node annotations for export. |
+| `mark_subgraph(node)` / `mark_interrupt(node)` / `mark_deferred(node)` | Tag a node as a subgraph embed, interrupt point, or deferred join. |
 | `set_reducer(r)` | Install a custom `StateReducer`. |
+| `set_defaults(GraphDefaults)` | Apply a bundle of policy defaults. |
 | `with_recursion_limit(n)` | Cap supersteps (default **50**). |
+| `with_max_concurrency(n)` | Cap concurrent branches per parallel step. |
+| `with_node_timeout(duration)` | Default per-node handler timeout. |
 | `with_parallel(true)` | Run multi-node supersteps concurrently (see [fan-out](#parallel-fan-out)). |
-| `with_graph_id(id)` | Override the generated graph id. |
+| `with_graph_id(id)` / `with_name(name)` | Override the generated graph id / set a human name. |
 | `compile()` | Validate topology and freeze into a `CompiledGraph`. |
 
 `compile()` enforces the invariants: an entry must exist, `START` cannot route
@@ -94,8 +102,16 @@ It receives a **clone** of the committed state and a per-task `NodeContext`:
 - `node_id`, `run_id`, optional `thread_id`, and the 1-based `step`.
 - `resume: Option<serde_json::Value>` — `None` on a normal run; set to the
   resume payload when an interrupted node is re-run (see [interrupts](#interrupts-and-resume)).
-- `fork: Option<ForkId>` — the branch identity when this node runs as one fork
-  of a concurrent superstep (`None` in sequential mode or single-node steps).
+- `fork: Option<ForkId>` — the branch identity (`ForkId { branch_index, node }`)
+  when this node runs as one fork of a concurrent superstep (`None` in
+  sequential mode or single-node steps).
+- `send_arg: Option<serde_json::Value>` — the per-invocation payload when this
+  activation was scheduled by a `Send` packet or seeded through a `GraphInput`;
+  how map-reduce / fan-out branches receive data that differs from shared state.
+- `root_run_id`, `recursion_frames`, and `child_runs` — recursion-tree context:
+  the shared root run id, the live `RecursionFrame` stack a subgraph node seeds
+  its child with, and a `ChildRunSink` a subgraph node reports its spawned
+  `ChildRun` back through (see [recursion](#recursion-policy-and-the-run-tree)).
 
 Nodes never mutate shared state directly; they return a `NodeResult`, and the
 runtime owns all state changes through the reducer.
@@ -113,16 +129,20 @@ A `Command<Update>` has three orthogonal fields:
 
 ```rust
 pub struct Command<Update> {
-    pub update: Option<Update>, // applied before routing
-    pub goto: Vec<NodeId>,      // overrides static/conditional edges
+    pub update: Option<Update>,   // applied before routing
+    pub goto: Vec<RouteTarget>,   // overrides static/conditional edges
     pub resume: Option<serde_json::Value>, // paired with an interrupt resume
 }
 ```
 
-`goto` is the mechanism for **dynamic routing** and for **`Send`-style fan-out**:
-returning multiple targets schedules them all in the next superstep. Pair
-`goto` with `mark_command_routing(node)` so the compiler knows the node owns its
-own routing.
+Each `goto` entry is a `RouteTarget`: either `RouteTarget::Node(id)` (activate
+the node against shared state) or `RouteTarget::Send(Send { node, arg })`, which
+schedules the node with a custom per-invocation argument delivered as
+`NodeContext::send_arg`. `goto` is the mechanism for **dynamic routing** and for
+**`Send`-style fan-out**: returning multiple targets — each carrying its own
+`arg` — schedules them all in the next superstep, the map step of a map-reduce.
+Pair `goto` with `mark_command_routing(node)` so the compiler knows the node
+owns its own routing.
 
 ## Routing precedence
 
@@ -156,6 +176,24 @@ folds branch updates **in deterministic active-set index order**, a reducer is
 also the *fan-in / join* for parallel supersteps — the merged state is
 reproducible regardless of which branch finishes first.
 
+### Channel-per-field state (`graph::channel`)
+
+The `channel` module is an **additive** alternative to the monolithic `State` +
+`StateReducer` path: state is split into independently-named *channels*, each
+owning its own current value and its own binary merge rule. A `ChannelState`
+wraps a `ChannelSet` (a named map of `Box<dyn Channel>` plus values) and
+implements `StateReducer<ChannelState, ChannelUpdate>`, so a channel graph is
+just `GraphBuilder<ChannelState, ChannelUpdate>` on the unchanged executor. Each
+`Channel` decides its merge, whether it `allows_concurrent` same-step writes
+(else `TinyAgentsError::InvalidConcurrentUpdate`), whether it `is_ephemeral`
+(cleared each step), whether it `is_tracked` (durable), and barrier readiness.
+Built-in channels: `LastValue` (overwrite), `Topic` (append array), `Delta`
+(numeric accumulate), `Messages` (id-deduplicated message array), `Ephemeral`
+(one-shot), `Untracked` (excluded from snapshots), plus the `Barrier` /
+`NamedBarrier` / `BinaryAggregate` fan-in primitives. A node returns a
+`ChannelUpdate` (a batch of `(channel_name, value)` writes), folded at the
+boundary like any reducer.
+
 ## The superstep executor (`graph::compiled`)
 
 `compile()` produces a `CompiledGraph<State, Update>` — immutable, cheap to
@@ -164,21 +202,39 @@ points run it:
 
 - `run(state)` — run to completion or to an interrupt, with **no thread** (no
   checkpoints are persisted even if a checkpointer is attached).
+- `run_with_inputs(state, inputs)` — seed the first superstep with multiple
+  `GraphInput`s (each targeting any node, carrying an optional `send_arg`
+  payload) instead of only `START → entry`.
 - `run_with_thread(thread_id, state)` — run under a thread id, persisting a
   checkpoint at every superstep boundary when a checkpointer is configured.
-- `resume(thread_id, command)` — resume an interrupted run from its latest
-  checkpoint.
+- `run_with_thread_inputs(thread_id, state, inputs)` — the threaded form of
+  `run_with_inputs`.
+- `resume(thread_id, command)` / `resume_from(config, command)` — resume an
+  interrupted run from its latest checkpoint, or from a specific
+  `CheckpointConfig` (thread + checkpoint id + namespace) for replay/fork.
+
+Beyond running, the compiled graph exposes **time-travel** queries against a
+checkpointer: `get_state(config)` and `get_state_history(thread_id)` read
+committed snapshots; `update_state` / `bulk_update_state` write a manual update
+through the reducers (a `CheckpointSource::Update` checkpoint); and
+`fork_state(config, ...)` branches a thread for replay (`CheckpointSource::Fork`).
 
 Each run returns a `GraphExecution<State>`:
 
 | Field | Meaning |
 | --- | --- |
 | `state` | Final committed state. |
+| `run_id` / `graph_id` | This run's id and the graph that produced it. |
+| `root_run_id` / `parent_run_id` | Recursion-tree lineage (root equals `run_id` for a top-level run). |
+| `child_runs` | `ChildRun`s spawned from subgraph/sub-agent nodes, in completion order. |
 | `visited` | Ordered list of executed nodes (may repeat across steps). |
 | `steps` | Number of supersteps executed. |
 | `interrupts` | Interrupts that paused the run (`is_interrupted()` is `!interrupts.is_empty()`). |
 | `status` | A compact `GraphRunStatus` snapshot. |
 | `checkpoint_id` | Latest persisted checkpoint id, if any. |
+
+`run_tree()` derives a flat `RunTree` (this run's id, root, parent, and every
+`ChildRun`) from a finished execution.
 
 Inside a step the executor: schedules the active nodes, runs each handler
 against its own state clone, folds results (`fold_result`) into updates / `goto`
@@ -219,16 +275,29 @@ stack, and it matches interrupt/resume exactly.
 A `Checkpoint<State>` records the `thread_id` lineage, this `checkpoint_id` and
 its `parent_checkpoint_id`, the `namespace` (for nested subgraphs), the committed
 `state`, the `next_nodes` to run on resume, the `completed_tasks`, any
-`pending_writes`, pending `interrupts`, and free-form `metadata` (`source`,
-`step`). `CheckpointMetadata` is the lightweight listing form that avoids
-deserializing full state.
+`pending_writes` (`PendingWrite`), pending `interrupts`, and free-form `metadata`
+(`source`, `step`). `CheckpointSource` is the metadata taxonomy — `Input`,
+`Loop`, `Update`, or `Fork`. `CheckpointMetadata` is the lightweight listing form
+that avoids deserializing full state, and `CheckpointTuple<State>` is the
+addressable unit (checkpoint + its `CheckpointConfig` + the parent config +
+pending writes) backends compose from `get` + `list` via `get_tuple`.
 
-The `Checkpointer<State>` trait (`put` / `get` / `list`) abstracts storage;
-`InMemoryCheckpointer` ships for tests and single-process runs. Attach one with
-`with_checkpointer(...)`. Because every boundary is a parent-linked checkpoint,
-the lineage is a tree you can list, inspect, and resume from any point — this is
-the foundation for **time travel**: replay or fork a run from an earlier
-checkpoint by resuming the desired `thread_id` / checkpoint.
+The `Checkpointer<State>` trait (`put` / `get` / `list`, plus the derived
+`get_tuple`) abstracts storage. Three backends ship:
+
+- `InMemoryCheckpointer` — for tests and single-process runs.
+- `FileCheckpointer` — JSON records on disk.
+- `SqliteCheckpointer` — durable SQLite storage, behind the `sqlite` feature.
+
+Attach one with `with_checkpointer(...)`. `with_durability(DurabilityMode)` tunes
+*when* boundaries persist: `Sync` (default — durable before the next step runs),
+`Async` (intent to move persistence off the critical path; currently sync), or
+`Exit` (only the final/interrupt checkpoint, trading granularity for fewer
+writes). A `CheckpointConfig { thread_id, checkpoint_id, namespace }` addresses a
+checkpoint (`None` id = latest). Because every boundary is a parent-linked
+checkpoint, the lineage is a tree you can list, inspect, and resume from any
+point — this is the foundation for **time travel**: replay or fork a run from an
+earlier checkpoint by resuming the desired config.
 
 ## Interrupts and resume
 
@@ -260,11 +329,60 @@ Both adapters append the embedding node id to the child's checkpoint
 **namespace**, so parent and child checkpoint ids never collide — nested runs
 stay independently inspectable. Combined with `with_recursion_limit`, subgraphs
 let a graph run a graph (and, transitively, a model author a graph that runs
-inside the graph it is executing in). The module spec
-(`docs/modules/graph/subagents-recursion.md`) extends this with a graph-level
-`SubAgentNode` / `RecursionPolicy` design — depth tracking, `root_run_id` /
-`parent_run_id` preservation, and child usage/cost rollups — for embedding a
-*harness agent* as a graph node. See [Recursion and RLM](Recursion-and-RLM.md).
+inside the graph it is executing in). See [Recursion and RLM](Recursion-and-RLM.md).
+
+## Sub-agent nodes (`graph::subagent_node`)
+
+Where a subgraph embeds a *graph*, a `SubAgentNode` embeds a **harness agent** as
+a graph node. `subagent_node(node, registry)` lowers a `SubAgentNode<State,
+Update>` into a node handler that resolves an agent by `ComponentId` from a
+`CapabilityRegistry`, projects parent state into a `SubAgentInput` (a prompt plus
+optional structured `data`) via an `InputMapper`, runs the agent as a child run,
+and folds the `SubAgentOutput` (final `text`, parsed `structured`, child
+`UsageTotals`, and model/tool call counts) back into a parent `Update` via an
+`OutputMapper`. The agent is resolved to the object-safe `HarnessAgent` trait;
+`HarnessSubAgent` is the canonical implementor adapting a harness `SubAgent`.
+
+A `SubAgentPolicy` wraps each call with an optional `timeout`, a `RetryPolicy`,
+and a `SubAgentBudget` (`max_model_calls` / `max_tool_calls`, checked *after* the
+child returns — over-budget fails with `TinyAgentsError::LimitExceeded`). The
+child run's events fan onto the parent observer, and its usage rolls up onto the
+parent `GraphExecution` as a `ChildRun`.
+
+## Recursion policy and the run tree (`graph::recursion`)
+
+A `RecursionPolicy` bounds recursive execution with three independent caps:
+`max_depth` (run-tree depth; over-depth fails `SubAgentDepth`),
+`max_visits_per_node` (optional per-node activation cap; `NodeVisitLimit`), and
+`max_total_steps` (supersteps per run; `RecursionLimit`). Defaults are 25 / none
+/ 1000. Attach one with `with_recursion_policy(...)`.
+
+The live `RecursionStack` holds one `RecursionFrame` per level (graph/subgraph/
+sub-agent), pushed on call and popped on return, and is serialized into
+checkpoint metadata so a UI can render nested runs. The run-id counterpart read
+*after* a run is a `RunTree` (this run's id, root, parent, and child runs);
+`ChildRun`s are reported through a `ChildRunSink` and accumulated onto the
+execution. See [Recursion and RLM](Recursion-and-RLM.md).
+
+## Orchestration tools (`graph::orchestration`)
+
+The orchestration module exposes child-work supervision as ordinary harness
+`Tool` implementations a model can call. An `OrchestrationTool` over a `TaskStore`
+(the `InMemoryTaskStore` ships by default) records and controls managed tasks.
+Each task is an `OrchestrationTaskKind` — `Graph`, `SubAgent`, `Tool`, or a
+policy-gated `ExternalProcess` placeholder — moving through an
+`OrchestrationTaskStatus` lifecycle (`Pending`, `Running`, `Awaiting`,
+`Completed`, `Failed`, `CancelRequested`, `Cancelled`, `TimedOut`, `Abandoned`).
+
+`OrchestrationToolKind` enumerates the ten built-in tools, each with a stable
+model-visible name: `orchestrate_spawn`, `orchestrate_await`,
+`orchestrate_cancel`, `orchestrate_kill`, `orchestrate_status`,
+`orchestrate_list`, `orchestrate_timeout`, `orchestrate_race`,
+`orchestrate_yield` (a durable interrupt), and `orchestrate_steer`. Build a
+`OrchestrationTaskSpec`/`OrchestrationTaskRecord` model, filter with
+`OrchestrationTaskFilter`, and register the whole set onto a registry with
+`register_orchestration_tools` (or build them with `orchestration_tools` /
+inspect schemas via `orchestration_tool_schema(s)`).
 
 ## Streaming and events (`graph::stream`)
 
@@ -278,13 +396,37 @@ them; `CollectingSink` buffers them for assertions in tests.
 `Messages`, `Debug`, `Interrupts`, `Custom` — as a selection enum over the same
 event stream.
 
+### Durable observability (`graph::observability`)
+
+Where `GraphEvent`s are transient in-process signals, the observability layer
+adds **durability**. A `GraphObservation` is an envelope that wraps an event with
+everything needed to correlate it across a recursive run tree — `run_id`,
+`parent_run_id` / `root_run_id`, `graph_id`, `checkpoint_id`, `namespace`,
+`step`, a monotonic `offset`, and a wall-clock `ts_ms`. Attach a
+`JournalGraphSink` (wrapping events into observations on a `GraphEventJournal` —
+`InMemoryGraphEventJournal` or the `AppendStore`-backed `StoreGraphEventJournal`)
+to record them, and a `GraphStatusStore` (`InMemoryGraphStatusStore`) via
+`with_status_store(...)` so the executor writes a compact `GraphRunStatus` at
+every lifecycle boundary for polling observers. `GraphLatencyMetrics`,
+`GraphStepLatency`, and `GraphNodeLatency` derive per-step and per-node timings
+by correlating `started` / `completed` / `failed` observations.
+
 ## Topology export and visualization (`graph::export`)
 
 A `GraphTopology` is a serializable, behavior-free description of a graph's
-structure: `graph_id`, `entry`, `recursion_limit`, `parallel`, `nodes`
-(`NodeInfo`), `edges` (`EdgeInfo`), `conditional_edges` (`ConditionalEdgeInfo` /
-`RouteInfo`), `finish_nodes`, and `channels` (`ChannelInfo`). All collections are
-sorted, so exports are deterministic regardless of `HashMap` order.
+structure: `graph_id`, optional `name`, `entry`, `recursion_limit`, `parallel`,
+`nodes` (`NodeInfo`), `edges` (`EdgeInfo`), `conditional_edges`
+(`ConditionalEdgeInfo` / `RouteInfo`), `waiting_edges` (`WaitingEdgeInfo` —
+barrier/fan-in joins), `finish_nodes`, `channels` (`ChannelInfo`), a
+`policy` summary (`GraphPolicySummary` — recursion limit, concurrency, per-node
+timeout; per-node roles surface as `NodePolicySummary`), and a structural
+`validation` report. All collections are sorted, so exports are deterministic
+regardless of `HashMap` order.
+
+A `ValidationReport` (`ok`, `errors`, `warnings`) is computed over the topology:
+`errors` are structural defects (missing entry, dangling targets), `warnings`
+are non-fatal observations (unreachable / dead-end nodes). A compiled graph's
+report is already clean; a builder-stage topology may surface in-progress issues.
 
 Extract one with `CompiledGraph::topology()` or `GraphBuilder::topology()`, or
 from a `.rag` `Blueprint` via `blueprint_to_topology`. Render it with:
@@ -295,6 +437,16 @@ from a `.rag` `Blueprint` via `blueprint_to_topology`. Render it with:
 
 This makes a graph — whether hand-written or agent-authored — inspectable before
 it ever runs.
+
+## Testkit (`graph::testkit`)
+
+The testkit lets you exercise a graph **without a live model**. Deterministic
+node doubles — `noop_node`, `scripted_update_node`, `scripted_route_node`,
+`fanout_node`, `failing_node`, `interrupting_node`, `RetryCountingNode`,
+`subgraph_test_node`, and `subagent_fake_node` — stand in for real handlers. The
+fluent `assert_graph(...)` builder returns `GraphAssertions` over a `GraphRun`;
+`run_recorded` plus `GraphEventRecorder` / `StreamCollector` capture the event
+stream for ordering and content assertions.
 
 ## The harness boundary
 

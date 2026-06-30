@@ -16,7 +16,7 @@ page shows how the five surfaces layer together, with recursion as the spine.
 | Surface | Module | Owns |
 |---------|--------|------|
 | **Harness** | `src/harness/` | provider-neutral model calls, typed tools, middleware, structured output, streaming, usage/cost, retry/limits, cache, memory, **sub-agents**, steering |
-| **Graph runtime** | `src/graph/` | durable typed state graphs: `START`/`END`, nodes, edges, conditional routing, commands, `Send` fanout, reducers/channels, checkpoints, interrupts, **subgraphs**, streaming, time travel |
+| **Graph runtime** | `src/graph/` | durable typed state graphs: `START`/`END`, nodes, edges, conditional routing, commands, `Send` fanout, reducers/channels, checkpoints, interrupts, **subgraphs**, parallel-agent orchestration/forking, streaming, observability, time travel |
 | **Registry** | `src/registry/` | named capability catalog (models, tools, agents, graphs, stores, middleware, policy) that `.rag`/`.ragsh` bind by name |
 | **Expressive `.rag`** | `src/language/` | declarative, side-effect-free blueprints; the safe boundary for agent-authored plans |
 | **REPL `.ragsh`** | `src/repl/` | imperative, capability-bound interactive orchestration; the RLM/CodeAct loop surface |
@@ -122,7 +122,11 @@ The graph owns deterministic state movement:
 
 - typed state, reducers/channels, and updates
 - nodes, static and conditional edges, commands, `Send` fanout
-- checkpoints, interrupts, time travel, topology export, run status
+- checkpoints, interrupts, time travel, topology export, run status, observability
+- **child-work orchestration** (`graph::orchestration`): typed task controls
+  (`spawn`/`await`/`cancel`/`kill`/`status`/`list`/`timeout`/`race`/`yield`/
+  `steer`) exposed as harness tools, so an orchestrator manages concurrent child
+  tasks by stable `TaskId` without touching raw executor handles
 - **subgraphs** (`graph::subgraph`): a node embeds another `CompiledGraph`, with
   the child's checkpoint namespace extended by the embedding node id
 

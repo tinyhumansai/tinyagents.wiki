@@ -12,9 +12,16 @@ and documentation expectations every change is held to.
 - **Rust 2024 edition.** Install a stable Rust toolchain new enough to support
   the 2024 edition (`rustup update stable`). No nightly features are required.
 - The crate is a single library crate rooted at `Cargo.toml` (crate name
-  `tinyagents`, version `0.1.1`, license `GPL-3.0-only`).
+  `tinyagents`, version `1.0.0`, license `GPL-3.0-only`).
 - The default build is **offline**: no network-backed provider is compiled
   unless you opt into a feature (see [Live / OpenAI tests](#live--openai-tests)).
+- Three Cargo features gate the heavier, optional backends, all off by default:
+  - `openai` — the hosted OpenAI Chat Completions provider
+    (`harness::providers::openai`), pulling in `reqwest`.
+  - `sqlite` — the embedded SQLite-backed checkpointer
+    (`graph::checkpoint::SqliteCheckpointer`), pulling in vendored `rusqlite`.
+  - `repl` — the embedded Rhai-backed `.ragsh` session runtime
+    (`repl::session`), pulling in `rhai`.
 
 ## Canonical commands
 
@@ -37,11 +44,15 @@ enabled:
 
 ```sh
 cargo test --features openai               # compiles harness::providers::openai
+cargo test --features sqlite               # compiles graph::checkpoint::sqlite
+cargo test --features repl                 # compiles the Rhai .ragsh session runtime
+cargo test --all-features                  # all optional backends at once
 ```
 
-This compiles the OpenAI adapter and its unit tests. Tests that would make real
-network calls are guarded (see below), so `cargo test --features openai` stays
-green without credentials.
+The `openai` build compiles the OpenAI adapter and its unit tests; `sqlite`
+compiles the embedded checkpointer backend; `repl` compiles the Rhai-backed
+session runtime. Tests that would make real network calls are guarded (see
+below), so `cargo test --features openai` stays green without credentials.
 
 ## Repository layout
 

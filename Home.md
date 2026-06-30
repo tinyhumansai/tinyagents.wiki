@@ -10,7 +10,7 @@ The repository `README.md` is the marketing-level overview (hero, diagrams,
 surface works, how to set things up, how to develop against the crate, and the
 RLM execution model in depth.
 
-- crate: `tinyagents` (`0.1.1`, Rust 2024 edition, GPL-3.0-only)
+- crate: `tinyagents` (`1.0.0`, Rust 2024 edition, GPL-3.0-only)
 - crates.io: <https://crates.io/crates/tinyagents>
 - docs.rs: <https://docs.rs/tinyagents>
 - source: <https://github.com/tinyhumansai/tinyagents>

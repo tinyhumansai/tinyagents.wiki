@@ -32,10 +32,10 @@ source  -->  lexer  -->  tokens  -->  parser  -->  AST  -->  compiler  -->  Blue
 
 | Phase    | Module                       | Input        | Output            | Validates                                  |
 |----------|------------------------------|--------------|-------------------|--------------------------------------------|
-| Lex      | `language::lexer`            | `&str`       | `Vec<SpannedToken>` | tokens, strings, numbers, `//` comments  |
-| Parse    | `language::parser`           | tokens       | `Program` (AST)   | structure: well-formed blocks, expected tokens |
+| Lex      | `language::lexer::tokenize`  | `&str`       | `Vec<SpannedToken>` | tokens, strings, numbers, `//` comments  |
+| Parse    | `language::parser::parse`    | tokens       | `Program` (AST)   | structure: well-formed blocks, expected tokens |
 | Compile  | `language::compiler::compile`| `Program`    | `Vec<Blueprint>`  | semantics: duplicate names, start/targets, routing |
-| Bind     | `language::compiler` (resolver) | `Blueprint` + registry | `()` (checked) | capability references against the registry |
+| Bind     | `language::resolver::Resolver` / `language::compiler::CapabilityResolver` | `Program`/`Blueprint` + registry | diagnostics / `()` | capability references against the registry |
 
 The compiler then offers a final, optional phase — `build_graph` — that
 materialises a `Blueprint` into a runnable `CompiledGraph` using a Rust-supplied
@@ -72,46 +72,76 @@ job. Errors are `TinyAgentsError::Parse` with the span of the offending token.
 
 - duplicate node names within a graph are rejected,
 - a graph must declare a `start` node, and it must be defined,
-- every `next`, route, and edge target must be a defined node or the reserved
-  `END`,
+- every `next`, route, edge, `command` `goto`, `send`, and `join` target must be
+  a defined node or the reserved `END`,
+- duplicate route labels on a node are rejected,
 - a node may use static routing (`next` / an incident edge) **or** command
   routing (`routes`), never both.
 
 Failures are `TinyAgentsError::Compile`. Routing precedence when lowering a node
-is: explicit `routes` > `next` > top-level edge > terminal. A `next END` or an
-edge to `END` becomes [`Routing::Terminal`].
+is: explicit `routes` > `next` > `command` `goto` > top-level edge > terminal. A
+`next END`, a `goto END`, or an edge to `END` becomes [`Routing::Terminal`].
+
+`compile_with_provenance(&program, origin)` runs the same validation and lowering
+but attaches source [`BlueprintProvenance`] — see [Provenance](#provenance).
 
 ### 4. Capability binding (the registry gate)
 
 A compiled `Blueprint` is inert until its references are checked against what
-Rust has registered. This is the safety boundary, and there are two paths:
+Rust has registered. This is the safety boundary, and there are three entry
+points covering two underlying gates.
+
+The **blueprint gate** (`language::compiler`) works on a compiled span-less
+`Blueprint`:
 
 - **Minimal / manual** — `bind_capabilities(&blueprint, &resolver)` checks only
   `model` and `tool` references against a `CapabilityResolver` allowlist. Build
   one with `CapabilityResolver::from_lists(models, tools)` or the chaining
-  `allow_model` / `allow_tool` helpers.
+  `allow_model` / `allow_tool` / `allow_subgraph` / `allow_router` /
+  `allow_reducer` / `with_node_kinds` helpers.
 - **Strict / registry-backed** — `bind_capabilities_with_registry(&blueprint,
   &registry)` builds a fully populated resolver from a live
-  [`CapabilityRegistry`](Registry) (models, tools, subgraphs, routers, reducers,
-  plus the default node kinds) and runs `CapabilityResolver::bind_blueprint`.
-  This additionally validates node `kind`s, subgraph/router references, and
-  channel reducers.
+  [`CapabilityRegistry`](Registry) (models, tools, subgraphs, routers, reducers —
+  *including aliases* — plus the default node kinds) and runs
+  `CapabilityResolver::bind_blueprint`. This additionally validates node `kind`s,
+  subgraph/router references, and channel reducers.
 
-The default recognised node kinds are
-`agent`, `model`, `tool_executor`, `subgraph`, `graph`, `router`, `human`
-(`DEFAULT_NODE_KINDS`). Reference conventions used by the strict path:
+The **source gate** (`language::resolver::Resolver`) is the richer,
+span-aware path and the recommended one. Built with `Resolver::from_registry`
+(or `Resolver::from_capabilities`), it resolves a parsed `Program` *before*
+compilation and additionally validates `subagent` node `agent` references against
+a registered-agent allowlist (`allow_agent`):
 
-- `subgraph` / `graph`: the node's `model` field names a registered subgraph
-  blueprint,
+- `Resolver::resolve_program(&program)` returns a `Vec<Diagnostic>` — one spanned
+  [`Diagnostic`](#diagnostics) per offending reference, collected so a caller can
+  surface them all at once. Each carries a stable code (`E-rag-unknown-model`,
+  `E-rag-unknown-tool`, `E-rag-unknown-subgraph`, `E-rag-unknown-router`,
+  `E-rag-unknown-agent`, `E-rag-unknown-reducer`, `E-rag-invalid-node-kind`).
+- `Resolver::check_program(&program, source)` folds the *first* diagnostic into a
+  `TinyAgentsError` (with a caret-underline rendering when `source` is supplied).
+- `Resolver::resolve_blueprint(&blueprint)` is the span-less counterpart for an
+  already-compiled blueprint, returning the same error variants and messages as
+  the compiler's blueprint gate, extended with the agent check.
+
+The default recognised node kinds (`DEFAULT_NODE_KINDS`) are `agent`, `model`,
+`tool_executor`, `subgraph`, `graph`, `subagent`, `repl_agent`, `router`,
+`interrupt`, `join`, `human`. Reference conventions used by the strict paths:
+
+- `subgraph` / `graph`: the node's `graph "name"` field (falling back to the
+  legacy `model` field) names a registered subgraph blueprint,
 - `router`: the `model` field names a registered router function,
+- `subagent`: the `agent "name"` field names a registered agent,
 - everything else: the `model` field names a registered chat model.
 
-An unknown kind is a `Compile` error; the first unregistered model/tool/subgraph/
-router/reducer reference is a `Capability` error.
+An unknown kind is a `Compile` error; the first unregistered model/tool/agent/
+subgraph/router/reducer reference is a `Capability` error.
 
-The convenience façade `compile_source(source, &registry)` runs the whole chain —
-`parse -> compile -> registry-bind` — and returns validated blueprints in one
-call.
+Two convenience façades run the whole chain in one call:
+
+- `compile_source(source, &registry)` — `parse -> compile -> registry-bind`
+  (blueprint gate).
+- `resolve_source(source, &registry)` — `parse -> resolve (spanned) -> compile`,
+  routing generated and file-backed source through the *same* `Resolver` gate.
 
 ### Materialising into the runtime
 
@@ -140,54 +170,88 @@ need.
 
 ```text
 Blueprint {
-  graph_id: String,            // the graph name
-  start:    String,            // validated start node
-  channels: Vec<ChannelSpec>,  // { name, reducer }
-  nodes:    Vec<NodeSpec>,     // { name, kind, model?, prompt?, tools, routing }
-  edges:    Vec<EdgeSpec>,     // { from, to }
-  defaults: Vec<(String, Literal)>,
+  graph_id:   String,             // the graph name
+  start:      String,             // validated start node
+  channels:   Vec<ChannelSpec>,   // { name, reducer, args }
+  nodes:      Vec<NodeSpec>,       // see below
+  edges:      Vec<EdgeSpec>,      // { from, to }
+  defaults:   Vec<(String, Literal)>,
+  input:      Vec<IoFieldSpec>,   // { name, ty }  (graph input shape)
+  output:     Vec<IoFieldSpec>,   // { name, ty }  (graph output shape)
+  checkpoint: Option<String>,     // graph-level checkpoint policy
+  interrupt:  Option<String>,     // graph-level interrupt policy
+  joins:      Vec<JoinSpec>,      // { sources, target } barriers
+  provenance: Option<BlueprintProvenance>,
 }
 ```
 
-`NodeSpec::routing` is one of `Next(target)`, `Conditional([(label, target), …])`,
-or `Terminal`. An unspecified node `kind` defaults to `"model"` during
-compilation.
+A `NodeSpec` carries far more than topology: `name`, `kind`, `model?`, `prompt?`,
+`tools`, `routing`, plus `agent?` (a `subagent` reference), `subgraph?`,
+`script?` (a `repl_agent` script capability — declaration only, never inline
+code), `input?` (an input-mapping name), `command?` ([`CommandSpec`] `{ goto?,
+update }`), `sends` ([`SendSpec`] `{ target, input? }` fanout), `join_sources`,
+`options` (interrupt choices), `checkpoint?`, `timeout?`, `retry`, and
+`metadata`. `NodeSpec::routing` is one of `Next(target)`,
+`Conditional([(label, target), …])`, or `Terminal`. An unspecified node `kind`
+defaults to `"model"` during compilation. A `ChannelSpec` additionally carries
+`args` (reducer policy arguments such as a named aggregate reducer or a barrier
+count). All optional/empty fields are skipped on serialization.
 
 ## Grammar
 
-The implemented v1 grammar (what the parser actually accepts) is:
+The grammar below is exactly what `parser.rs` accepts today:
 
 ```text
 program       = graph_decl*
 graph_decl    = "graph" ident "{" graph_item* "}"
 
 graph_item    = "start" ident
-              | "defaults" "{" ( ident literal )* "}"
-              | "channel" ident ident          // channel <name> <reducer>
+              | "defaults"   "{" ( ident literal )* "}"
+              | "input"      "{" ( ident ident )* "}"    // name type
+              | "output"     "{" ( ident ident )* "}"
+              | "checkpoint" ident                        // graph-level policy
+              | "interrupt"  ident
+              | "channel" ident ident ( string | number )*  // name reducer arg*
+              | "join" "[" ident_list "]" "->" ident
               | node_decl
-              | edge_decl                       // ident "->" ident
+              | edge_decl                                  // ident "->" ident
 
 node_decl     = "node" ident "{" node_item* "}"
-node_item     = "kind"   ident
-              | "model"  string
-              | "system" string                 // alias for `prompt`
-              | "prompt" string
-              | "tools"  "[" ( string ("," string)* )? "]"
-              | "next"   ident
-              | "routes" "{" ( ident "->" ident )* "}"
+node_item     = "kind"    ident
+              | "model"   string
+              | "system"  string                  // alias for `prompt`
+              | "prompt"  string
+              | "tools"   "[" ( string ("," string)* )? "]"
+              | "next"    ident
+              | "routes"  "{" ( ident "->" ident )* "}"
+              | "agent"   string                  // subagent reference
+              | "graph"   string                  // subgraph reference
+              | "script"  string                  // repl_agent script name
+              | "input"   string                  // input mapping name
+              | "command" "{" ( "goto" ident | "update" "{" (ident literal)* "}" )* "}"
+              | "sends"   "[" ( "send" ident string? )* "]"
+              | "sources" "[" ident_list "]"       // join node upstreams
+              | "options" "[" ( string ("," string)* )? "]"
+              | "checkpoint" ident
+              | "timeout"  literal
+              | "retry"    "{" ( ident literal )* "}"
+              | "metadata" "{" ( ident literal )* "}"
 
 literal       = string | number | ident
+ident_list    = ( ident ("," ident)* )?
 ```
 
 Notes:
 
 - `END` is a reserved terminal target; it is written as a bare identifier.
+- Keywords have no dedicated tokens — they are lexed as identifiers and
+  recognised contextually, so a name that happens to match a keyword can still be
+  used where the grammar allows it.
 - `system` and `prompt` both populate a node's prompt; `system` is accepted as an
   alias.
-- The broader spec sketches future primitives (`command`, `sends`, `join`,
-  `interrupt`, `metadata`, `retry`, `timeout`, `steering`, capability allow-lists,
-  state schemas). The v1 parser above is the safe subset that is actually
-  implemented; the AST and `Blueprint` leave room for the rest.
+- Not yet implemented (the AST/`Blueprint` leave room): state-schema declarations
+  (`state Name { … }`), `steering` policy lowering, and duration literals like
+  `60s` (write timeouts as a number or quoted string).
 
 ## A worked example
 
@@ -286,6 +350,56 @@ installed directly: producing a graph never grants new capabilities.
 cargo run --features openai --example openai_self_blueprint
 ```
 
+## Provenance
+
+`compile_with_provenance(&program, origin)` records where every piece of a
+blueprint came from. The result, surfaced through `Blueprint::provenance()`, is a
+[`BlueprintProvenance`] holding the [`Origin`] plus the source [`Span`] of the
+`graph` declaration and of each node, channel, and static edge:
+
+- `Origin::File(path)` (`Origin::file`) — authored by a human at a path.
+- `Origin::Generated(Option<label>)` (`Origin::generated` /
+  `Origin::generated_by`) — emitted by a model/REPL session.
+
+`Origin` is the trust-relevant half: review tooling treats a `Generated`
+blueprint differently from a `File` one even though both compile through the same
+gate. `BlueprintProvenance::node_span(name)` and `channel_span(name)` map a name
+back to its declaration span, letting a UI or test trace each compiled piece to
+its exact source. Plain `compile` leaves `provenance` as `None`, so its output is
+byte-for-byte unchanged.
+
+## Diffing blueprints
+
+`blueprint_diff(&old, &new)` computes a structured, deterministic
+[`BlueprintDiff`] — the basis for reviewing a model-authored plan against the
+version it replaces. It reports graph-identity changes (`graph_id`, `start`),
+nodes added / removed / `nodes_changed` (per-field [`NodeDiff`] over `kind`,
+`model`, `prompt`, `tools`, `routing`, `agent`, `subgraph`, `script`, `input`,
+`join_sources`, `options`, `checkpoint`, `timeout`), channels added / removed /
+reducer-changed ([`ChannelDiff`]), and static edges added / removed. The diff
+ignores provenance — only compiled topology and bindings are compared, so the
+same pair always yields the same diff. `BlueprintDiff::is_empty()` tests
+equivalence, and its `Display` renders a `+`/`-`/`~` summary.
+
+## Diagnostics
+
+Lexer, parser, and resolver errors are built from structured [`Diagnostic`]s
+(`language::diagnostic`). A `Diagnostic` carries a [`Severity`]
+(`Error`/`Warning`/`Note`), a headline, a primary [`Span`], optional secondary
+[`Label`]s, an optional stable `code`, and optional `help`. Rendered against a
+[`SourceFile`] (or a [`SourceMap`] of many), it produces a caret-underlined
+presentation pointing at the offending source; `render_plain` gives a source-free
+`line:column` anchor when no text is available. [`Span`]s are byte+line/column
+ranges that `merge`. This is the machinery behind both `parse_str`'s caret
+errors and the resolver's coded diagnostics.
+
+## Testing helpers
+
+`language::testkit` offers deterministic helpers for asserting on compiled
+output: `try_compile` / `compile_all` / `blueprint` (compile source to a single
+blueprint), `blueprint_with_provenance`, `node`, and the assertions
+`assert_kind`, `assert_next`, `assert_terminal`, and `assert_route`.
+
 ## Where `.rag` fits
 
 - `.rag` defines graph **topology and bindings** declaratively.
@@ -302,7 +416,12 @@ cargo run --features openai --example openai_self_blueprint
 |--------------------------------|----------------------|-----------------------------------------------------|
 | `TinyAgentsError::Parse`       | lexer / parser       | unterminated string, invalid escape, unexpected token |
 | `TinyAgentsError::Compile`     | `compile` / node kind | duplicate node, missing/undefined start, unknown target, mixed routing, unknown node kind |
-| `TinyAgentsError::Capability`  | binding              | unregistered model, tool, subgraph, router, or reducer |
+| `TinyAgentsError::Capability`  | binding              | unregistered model, tool, agent, subgraph, router, or reducer |
+
+The source-gate `Resolver` attaches stable codes to its diagnostics
+(`E-rag-unknown-model`, `-tool`, `-subgraph`, `-router`, `-agent`, `-reducer`,
+`E-rag-invalid-node-kind`); an invalid node kind folds into `Compile`, every
+other reference into `Capability`.
 
 ## See also
 
