@@ -10,11 +10,13 @@ translates a `ModelRequest` into the provider wire format and normalizes the
 response, usage, streaming chunks, and errors back into TinyAgents types, so the
 rest of the recursive runtime never sees provider-specific shapes.
 
-## Offline by default, hosted behind a feature
+## Offline by default, providers compiled in
 
-The default build is **fully offline**. Out of the box the only chat model that
-ships compiled is `MockModel` — a deterministic, network-free model used for
-tests, examples, and harness development.
+The default build is **fully offline at run time**: no provider call happens
+unless you make one. Two chat models ship compiled by default — `MockModel`
+(deterministic, network-free, for tests/examples/harness development) and
+`OpenAiModel` (the hosted OpenAI + OpenAI-compatible adapter, which pulls no
+extra dependencies).
 
 Real network-backed providers are gated behind Cargo features. Today the crate
 exposes exactly one such feature:
@@ -118,6 +120,22 @@ let model = OpenAiModel::from_env()?;
 `OpenAiModel::from_env()` reads `OPENAI_API_KEY` (required), `OPENAI_MODEL`
 (optional), and `OPENAI_BASE_URL` (optional). Use `OpenAiModel::new(api_key)`
 when you want to pass the key yourself.
+
+### 4. Discover available models
+
+`OpenAiModel::list_models()` calls the provider's `GET {base_url}/models`
+endpoint and returns a typed `Vec<ModelListing>` (`id`, optional `created` /
+`owned_by`). It's a provider/account-level call — independent of which model the
+handle is bound to — and works for every OpenAI-compatible endpoint, so it
+doubles as runtime model discovery for local/self-hosted providers (Ollama,
+vLLM, …). Any returned `id` can be passed to `with_model`.
+
+```rust
+let provider = OpenAiModel::from_env()?;
+for listing in provider.list_models().await? {
+    println!("{}", listing.id);
+}
+```
 
 ## Reaching other providers through the compatible adapter
 

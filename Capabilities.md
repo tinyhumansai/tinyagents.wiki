@@ -74,8 +74,9 @@ plus [Providers](Providers) at the leaves and testkit/conformance for tests.
 
 | Capability | What it does | Where |
 | --- | --- | --- |
-| Offline mock model | Deterministic, network-free default build | [Providers](Providers#offline-by-default-hosted-behind-a-feature) |
+| Offline mock model | Deterministic, network-free default build | [Providers](Providers#offline-by-default-providers-compiled-in) |
 | OpenAI + compatible hosts | One adapter for OpenAI, Anthropic, Ollama, DeepSeek, Groq, xAI, OpenRouter, Together, Mistral | [Providers](Providers#provider-kinds-and-specs) |
+| List available models | `OpenAiModel::list_models()` — runtime model discovery via `GET /models` | [Providers](Providers#4-discover-available-models) |
 | Provider inference | Resolve a provider from a model string | [Providers](Providers#provider-selection-from-a-model-string) |
 | Capability profiles | Reject impossible requests; pick capability-satisfying fallbacks | [Providers](Providers#capability-profiles-and-the-model-registry) |
 
