@@ -7,32 +7,30 @@ that means once you are up and running.
 
 ## Install From crates.io
 
-Add the crate to your project. The default build is offline (no hosted
-providers, no network):
+Add the crate to your project. The hosted OpenAI (and OpenAI-compatible)
+provider is compiled in by default and the build stays offline until you make a
+call:
 
-```toml
-[dependencies]
-tinyagents = "1"
+```sh
+cargo add tinyagents
 ```
 
 ### Optional features
 
-Three Cargo features gate the heavier optional backends — all are off by
-default, so the base build stays small and offline:
+Two Cargo features gate the heavier optional backends — both off by default, so
+the base build stays small:
 
-- `openai` — the hosted OpenAI (and OpenAI-compatible) Chat Completions provider.
 - `sqlite` — the embedded `SqliteCheckpointer` durable graph checkpoint backend.
 - `repl` — the embedded Rhai-backed `.ragsh` session runtime.
 
-Enable the ones you need. For example, hosted providers plus durable SQLite
-checkpoints:
+Enable the ones you need, for example durable SQLite checkpoints:
 
-```toml
-[dependencies]
-tinyagents = { version = "1", features = ["openai", "sqlite"] }
+```sh
+cargo add tinyagents --features sqlite
 ```
 
-Then export your key (and optionally point at a different model or base URL):
+To use a hosted model, export your key (and optionally point at a different
+model or base URL):
 
 ```sh
 export OPENAI_API_KEY=...
@@ -40,7 +38,7 @@ export OPENAI_MODEL=gpt-4.1-mini          # optional
 export OPENAI_BASE_URL=https://api.openai.com/v1   # optional
 ```
 
-The same feature powers other providers (Anthropic, Ollama, DeepSeek, Groq,
+The same adapter powers other providers (Anthropic, Ollama, DeepSeek, Groq,
 xAI, OpenRouter, Together, Mistral, and compatible endpoints) through provider
 specs and helper constructors. See [Providers](Providers).
 

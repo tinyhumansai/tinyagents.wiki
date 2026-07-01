@@ -88,7 +88,7 @@ plus [Providers](Providers) at the leaves and testkit/conformance for tests.
 | Graph testkit | Node doubles + fluent graph assertions | [Graph Runtime](Graph-Runtime#testkit-graphtestkit) |
 | Storage conformance | Reusable contracts for task stores and checkpointers | [Graph Runtime](Graph-Runtime#testkit-graphtestkit) |
 
-## Recently added (v1.2.x SDK-gap hardening)
+## Recently added (SDK-gap hardening)
 
 New capabilities that harden the SDK surface. Deep docs live on the linked pages.
 

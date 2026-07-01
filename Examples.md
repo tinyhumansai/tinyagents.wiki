@@ -236,7 +236,7 @@ state, all without a network call.
 
 ---
 
-## Recently added capabilities (v1.2.x)
+## Recently added capabilities
 
 Copy-pasteable snippets for the newest harness/graph/registry surfaces; each
 mirrors its cited test.

@@ -12,7 +12,7 @@ and documentation expectations every change is held to.
 - **Rust 2024 edition.** Install a stable Rust toolchain new enough to support
   the 2024 edition (`rustup update stable`). No nightly features are required.
 - The crate is a single library crate rooted at `Cargo.toml` (crate name
-  `tinyagents`, version `1.0.0`, license `GPL-3.0-only`).
+  `tinyagents`, license `GPL-3.0-only`).
 - The default build is **offline**: the OpenAI (and OpenAI-compatible) provider
   `harness::providers::openai` is compiled in by default but makes no network
   call unless invoked, and the tests that would call it skip without a key (see

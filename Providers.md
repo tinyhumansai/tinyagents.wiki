@@ -18,13 +18,10 @@ unless you make one. Two chat models ship compiled by default — `MockModel`
 `OpenAiModel` (the hosted OpenAI + OpenAI-compatible adapter, which pulls no
 extra dependencies).
 
-Real network-backed providers are gated behind Cargo features. Today the crate
-exposes exactly one such feature:
+The hosted provider ships with the crate — no feature flag required:
 
-```toml
-# Cargo.toml
-[dependencies]
-tinyagents = "1"
+```sh
+cargo add tinyagents
 ```
 
 `harness::providers::openai`, the hosted **OpenAI Chat Completions** adapter, is
