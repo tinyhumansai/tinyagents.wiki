@@ -88,11 +88,11 @@ flowchart TD
 
 ### Run an OpenAI-backed example
 
-OpenAI-backed examples need the `openai` feature and `OPENAI_API_KEY`:
+OpenAI-backed examples need `OPENAI_API_KEY`:
 
 ```sh
 export OPENAI_API_KEY=...
-cargo run --features openai --example openai_chat
+cargo run --example openai_chat
 ```
 
 Other offline examples include `complex_graph`, `durable_graph`,

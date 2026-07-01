@@ -22,14 +22,14 @@ exposes exactly one such feature:
 ```toml
 # Cargo.toml
 [dependencies]
-tinyagents = { version = "1", features = ["openai"] }
+tinyagents = "1"
 ```
 
-The `openai` feature pulls in `reqwest` and compiles
-`harness::providers::openai`, the hosted **OpenAI Chat Completions** adapter.
-This single adapter (`OpenAiModel`) is also the OpenAI-compatible client used to
-reach every other hosted provider listed below, because they all speak the same
-Chat Completions wire protocol.
+`harness::providers::openai`, the hosted **OpenAI Chat Completions** adapter, is
+compiled in by default (it pulls no extra dependencies — `reqwest` is always
+present). This single adapter (`OpenAiModel`) is also the OpenAI-compatible
+client used to reach every other hosted provider listed below, because they all
+speak the same Chat Completions wire protocol.
 
 > Accuracy note: `OpenAiModel` is the one concrete HTTP-backed provider that is
 > implemented. The other providers below exist as **configuration specs and
@@ -100,12 +100,12 @@ OPENAI_MODEL=gpt-4.1-mini
 ### 2. Run an example
 
 ```sh
-cargo run --features openai --example openai_chat
+cargo run --example openai_chat
 ```
 
 OpenAI-backed examples (`openai_chat`, `openai_tools`, `openai_structured`,
-`openai_graph_agent`, `openai_self_blueprint`) all require both
-`--features openai` and a valid `OPENAI_API_KEY`.
+`openai_graph_agent`, `openai_self_blueprint`) require a valid `OPENAI_API_KEY`
+at run time.
 
 ### 3. Build a model in code
 

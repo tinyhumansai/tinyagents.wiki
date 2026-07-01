@@ -13,7 +13,7 @@ real hosted provider and require the `openai` Cargo feature and an API key:
 
 ```sh
 export OPENAI_API_KEY=...        # or copy .env.example to .env
-cargo run --features openai --example <name>
+cargo run --example <name>
 ```
 
 The default build is **offline**: `basic_graph`, `complex_graph`,
@@ -87,10 +87,10 @@ model→tool→model loop that every higher example builds on.
 just *this* loop invoked one level deeper, so understanding it is the key to the
 recursive examples.
 
-## 5. `openai_chat` (needs `--features openai`)
+## 5. `openai_chat` (needs `OPENAI_API_KEY`)
 
 ```sh
-cargo run --features openai --example openai_chat
+cargo run --example openai_chat
 ```
 
 The simplest hosted happy path: register an `OpenAiModel` in an `AgentHarness`,
@@ -100,10 +100,10 @@ print the answer plus token usage.
 **Recursive concept:** the leaf call. A single provider-neutral model invocation
 — the atom that recursion is built from.
 
-## 6. `openai_tools` (needs `--features openai`)
+## 6. `openai_tools` (needs `OPENAI_API_KEY`)
 
 ```sh
-cargo run --features openai --example openai_tools
+cargo run --example openai_tools
 ```
 
 The full tool-calling loop against a real provider. A local `get_weather` `Tool`
@@ -114,10 +114,10 @@ answer.
 **Recursive concept:** model → tool → model over the network. The tool boundary
 here is exactly the boundary a sub-agent later occupies.
 
-## 7. `openai_structured` (needs `--features openai`)
+## 7. `openai_structured` (needs `OPENAI_API_KEY`)
 
 ```sh
-cargo run --features openai --example openai_structured
+cargo run --example openai_structured
 ```
 
 Schema-constrained output. `RunPolicy::default_response_format` is set to a
@@ -129,10 +129,10 @@ run's structured response.
 parent reliably *reads* a child's result as data — the typed wire an orchestrator
 needs to route on a sub-agent's answer.
 
-## 8. `openai_graph_agent` (needs `--features openai`)
+## 8. `openai_graph_agent` (needs `OPENAI_API_KEY`)
 
 ```sh
-cargo run --features openai --example openai_graph_agent
+cargo run --example openai_graph_agent
 ```
 
 A durable graph whose node drives a real OpenAI-backed harness. An `AgentHarness`
@@ -144,10 +144,10 @@ stores the answer in graph state, and ends.
 the harness agent loop nest cleanly — a graph node *is* an agent — which is what
 makes graph→agent→graph recursion possible.
 
-## 9. `orchestrator_subagents` (needs `--features openai`)
+## 9. `orchestrator_subagents` (needs `OPENAI_API_KEY`)
 
 ```sh
-cargo run --features openai --example orchestrator_subagents
+cargo run --example orchestrator_subagents
 ```
 
 Flagship registry showcase: an orchestrator that *designs* which sub-agents to
@@ -185,10 +185,10 @@ workflow lowers — lexer → parser → compiler — into the same graph/harnes
 as hand-written Rust. This is the human-authored half of self-authoring, and the
 safe boundary the next example lets a model write into.
 
-## 11. `openai_self_blueprint` (needs `--features openai`)
+## 11. `openai_self_blueprint` (needs `OPENAI_API_KEY`)
 
 ```sh
-cargo run --features openai --example openai_self_blueprint
+cargo run --example openai_self_blueprint
 ```
 
 The deepest recursion: **the agent authors its own graph.** OpenAI is asked to

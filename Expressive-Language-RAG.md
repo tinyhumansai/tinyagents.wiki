@@ -334,7 +334,7 @@ The model never executes code; it only produces source that a Rust-side
 [`examples/openai_self_blueprint.rs`](https://github.com/tinyhumansai/tinyagents/blob/main/examples/openai_self_blueprint.rs)
 demonstrates the full loop:
 
-1. Ask the model (OpenAI, behind the `openai` feature) to output **only** `.rag`
+1. Ask the model (OpenAI) to output **only** `.rag`
    source, handing it the grammar plus a worked example in the system prompt.
 2. Strip any ``` fences and feed the text to `parse_str` → `compile`.
 3. Bind the blueprint against a `CapabilityResolver` allowlist — only
@@ -347,7 +347,7 @@ topology must flow through the compiler and policy checks instead of being
 installed directly: producing a graph never grants new capabilities.
 
 ```text
-cargo run --features openai --example openai_self_blueprint
+cargo run --example openai_self_blueprint
 ```
 
 ## Provenance

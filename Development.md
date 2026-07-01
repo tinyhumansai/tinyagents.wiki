@@ -13,11 +13,11 @@ and documentation expectations every change is held to.
   the 2024 edition (`rustup update stable`). No nightly features are required.
 - The crate is a single library crate rooted at `Cargo.toml` (crate name
   `tinyagents`, version `1.0.0`, license `GPL-3.0-only`).
-- The default build is **offline**: no network-backed provider is compiled
-  unless you opt into a feature (see [Live / OpenAI tests](#live--openai-tests)).
-- Three Cargo features gate the heavier, optional backends, all off by default:
-  - `openai` — the hosted OpenAI Chat Completions provider
-    (`harness::providers::openai`), pulling in `reqwest`.
+- The default build is **offline**: the OpenAI (and OpenAI-compatible) provider
+  `harness::providers::openai` is compiled in by default but makes no network
+  call unless invoked, and the tests that would call it skip without a key (see
+  [Live / OpenAI tests](#live--openai-tests)).
+- Two Cargo features gate the heavier, optional backends, both off by default:
   - `sqlite` — the embedded SQLite-backed checkpointer
     (`graph::checkpoint::SqliteCheckpointer`), pulling in vendored `rusqlite`.
   - `repl` — the embedded Rhai-backed `.ragsh` session runtime
@@ -39,20 +39,17 @@ cargo run --example basic_graph            # run the bundled graph example
 Use `cargo fmt` (without `--check`) to apply formatting before committing.
 Always format with stock `rustfmt`; do not hand-tune layout.
 
-For provider-backed code, additionally build and test with the hosted feature
-enabled:
+The OpenAI adapter and its unit tests are already part of the default
+`cargo test`. To additionally compile the optional backends:
 
 ```sh
-cargo test --features openai               # compiles harness::providers::openai
 cargo test --features sqlite               # compiles graph::checkpoint::sqlite
 cargo test --features repl                 # compiles the Rhai .ragsh session runtime
 cargo test --all-features                  # all optional backends at once
 ```
 
-The `openai` build compiles the OpenAI adapter and its unit tests; `sqlite`
-compiles the embedded checkpointer backend; `repl` compiles the Rhai-backed
-session runtime. Tests that would make real network calls are guarded (see
-below), so `cargo test --features openai` stays green without credentials.
+Tests that would make real network calls are guarded (see below), so
+`cargo test` stays green without credentials.
 
 ## Repository layout
 
@@ -133,13 +130,14 @@ constructors — so graph and harness behavior can be tested without any provide
 
 ## Live / OpenAI tests
 
-Network-backed provider code lives behind the `openai` Cargo feature (see
-[Providers](Providers.md)). To exercise it:
+Network-backed provider code is always compiled (see
+[Providers](Providers.md)); the live tests below skip without credentials. To
+exercise it:
 
 1. Compile and run the provider unit tests:
 
    ```sh
-   cargo test --features openai
+   cargo test
    ```
 
 2. Run the OpenAI-backed examples, which require both the feature and a real
@@ -148,11 +146,11 @@ Network-backed provider code lives behind the `openai` Cargo feature (see
 
    ```sh
    export OPENAI_API_KEY=sk-...
-   cargo run --features openai --example openai_chat
-   cargo run --features openai --example openai_tools
-   cargo run --features openai --example openai_structured
-   cargo run --features openai --example openai_graph_agent
-   cargo run --features openai --example openai_self_blueprint
+   cargo run --example openai_chat
+   cargo run --example openai_tools
+   cargo run --example openai_structured
+   cargo run --example openai_graph_agent
+   cargo run --example openai_self_blueprint
    ```
 
 Keep tests that perform real network calls opt-in (feature-gated and/or
@@ -167,7 +165,7 @@ repository, not a fork):
 - `cargo fmt --check`
 - `cargo clippy --all-targets -- -D warnings`
 - `cargo build --all-targets`
-- `cargo test` (and `cargo test --features openai` if you touched provider code)
+- `cargo test` (and `cargo test` if you touched provider code)
 - add or update tests for behavior changes
 - update `README.md`, `docs/`, wiki, and rustdoc when public APIs, architecture,
   or expected usage change
@@ -183,8 +181,7 @@ inseparable.
 
 ## See also
 
-- [Providers](Providers.md) — configuring model providers and the `openai`
-  feature.
+- [Providers](Providers.md) — configuring model providers.
 - `CONTRIBUTING.md` and `AGENTS.md` — the authoritative source for these
   conventions.
 - `docs/spec/README.md` — the architecture reference.
