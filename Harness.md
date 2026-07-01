@@ -114,6 +114,16 @@ Model selection is explicit and reusable. `ModelRegistry` resolves a call throug
 `ModelResolutionSource`. This lets a parent and its sub-agents reason about model
 identity consistently across the recursion tree.
 
+**Model lifecycle gating.** `ModelRegistry::resolve` skips any candidate whose
+profile reports `ModelStatus::Retired` across *every* resolution path (override,
+state reuse, hint, agent default, registry default), so a provider-retired model
+is never selected by accident — a higher-priority retired hint is passed over for
+a live one. `ModelProfile::is_usable()` is `true` for any status except
+`Retired`; `is_deprecated()` covers both `Deprecated` and `Retired` (deprecated
+models stay selectable but flagged). Opt back in for historical replay with
+`ModelSelection { allow_retired: true, .. }`. See
+[model.md](../docs/modules/harness/model.md).
+
 `providers` holds the adapters:
 
 - `MockModel` / the `providers` test models (`echo`, `constant`, scripted
@@ -356,6 +366,97 @@ provider's prompt/KV cache stable across turns.
 `assert_order(&[...])`, `assert_completed()`). Trajectory assertions are how you
 verify the *shape* of a recursive run — that the orchestrator called the model,
 then a sub-agent tool, then the model again, and completed.
+
+## Unknown-tool recovery
+
+When a model calls an unregistered tool, `RunPolicy::unknown_tool:
+UnknownToolPolicy` decides what the loop does: `Fail` (default) aborts with
+`TinyAgentsError::ToolNotFound`; `ReturnToolError` injects a tool-error result
+(naming the requested tool and echoing its arguments) and continues so the model
+can retry; `Rewrite { tool_name }` retargets the call to a fixed compatibility
+tool and retries the lookup once (falling back to `ReturnToolError` if that
+target is also missing). Every recovery consumes a tool-call slot (bounded by
+`max_tool_calls`) and emits `AgentEvent::UnknownToolCall { call_id,
+requested_name, arguments, recovery }`, preserving the original `arguments` for
+repair/analysis. See [tool.md](../docs/modules/harness/tool.md#unknown-tool-recovery).
+
+## Workspace isolation
+
+`harness::workspace` owns the SDK-neutral hooks for tools that run over real
+files. A `WorkspaceDescriptor` (root + trusted roots + `policy_id` +
+`SandboxMode`) tells a tool which paths it may touch;
+`RunContext::with_workspace(descriptor)` threads it into every
+`ToolExecutionContext` so a tool reads its allowed root from context, not a
+global. `WorkspaceIsolation` providers prepare/tear down per-agent environments
+(`SharedRootWorkspace` is the built-in), driven by `prepare_workspace` /
+`cleanup_workspace` which emit `WorkspacePrepared` / `WorkspaceCleanup`.
+`WorkspaceDescriptor::enforce(path, &events)` is a fail-closed lexical gate: an
+out-of-root path emits `WorkspaceViolation` and returns
+`TinyAgentsError::Validation`. See
+[workspace.md](../docs/modules/harness/workspace.md).
+
+## Tool policy enforcement
+
+Each tool advertises a serializable `ToolPolicy` (`side_effects`, `runtime`,
+`access`, and a `classified` flag) via `Tool::policy()`. `ToolPolicyMiddleware`
+enforces it at both exposure (`before_model` — hide the tool) and execution
+(`before_tool` — reject with `Validation`). Beyond `strict` /
+`deny_side_effects` / `require_classification` / `require_background_safe`, the
+enforcement builders add `require_sandbox(true)` (block a
+`SandboxMode::Required` tool unless the run carries a `Required`-sandbox
+[workspace](#workspace-isolation)), `require_approval([names])` (block
+`approval_required` tools not on the list), and `enforce_result_bytes(true)`
+(truncate + flag results over `runtime.max_result_bytes` in `after_tool`). See
+[middleware.md](../docs/modules/harness/middleware.md#tool-policy-enforcement).
+
+## Tool exposure
+
+`ContextualToolSelectionMiddleware` filters model-visible tools per call using a
+predicate that sees a `ToolSelectionContext { run_id, depth, tags,
+requested_model }`, so exposure can vary by recursion depth or run tags. It emits
+`AgentEvent::ToolsFiltered { by, excluded, remaining }` whenever it withholds
+tools. `ContextualToolSelectionMiddleware::inheriting(parent_allow, parent_deny,
+child_allow, child_deny)` composes a child policy against an inherited parent
+one so a sub-agent can only *narrow*: deny is additive (parent ∪ child), allow is
+intersective. See
+[middleware.md](../docs/modules/harness/middleware.md#tool-exposure).
+
+## Middleware control
+
+A middleware can steer the loop out-of-band with
+`RunContext::request_control(MiddlewareControl)`: `StopWithFinal(text)` ends the
+run with a final answer, `Interrupt { node, message }` pauses at the next safe
+checkpoint (surfacing `TinyAgentsError::Interrupted`). `request_control` keeps
+the highest-`precedence()` pending request (`Interrupt` > `StopWithFinal`),
+never last-writer-wins, so a pause is never downgraded to a stop. The loop drains
+it via `take_control` and emits `AgentEvent::ControlApplied { control, detail }`
+when it honors one. See
+[context.md](../docs/modules/harness/context.md#middleware-control-outcomes).
+
+## Cost & budget
+
+`BudgetMiddleware` enforces `BudgetLimits` across a run — or a whole recursive
+tree, when a shared `BudgetTracker` is handed to every sub-agent. Alongside the
+token/cost limits it adds `max_cached_input_tokens` (enforced against
+`Usage.cache_read_tokens`) and a **preflight reservation**: `before_model`
+estimates the upcoming call's input tokens and blocks *before dispatch* if it
+would breach the input budget (`BudgetReserved { estimated_input_tokens }` on
+success, `BudgetExceeded { blocked: true }` on block), then `after_model`
+reconciles the estimate against provider-reported usage
+(`BudgetReconciled { estimated_input_tokens, actual_input_tokens }`). The
+existing `BudgetWarning` / `BudgetExceeded { blocked: false }` post-spend signals
+are unchanged. See [cost.md](../docs/modules/harness/cost.md#budget-middleware).
+
+## Stable event ids and delta attribution
+
+Emitted `EventId`s are `{stream_id}-evt-{offset}`. `RunContext` seeds the
+`stream_id` from the run id (`EventSink::with_stream_id`), so ids are stable
+across process restarts and never collide between runs; default sinks
+(`EventSink::new`) get a process-unique prefix instead. Because a sink is shared
+across the recursion tree, `AgentEvent::ModelDelta` now carries `run_id` (next to
+`call_id` and the `MessageDelta`) so a streamed delta can be routed to its
+run/thread lineage regardless of which sink delivered it. See
+[observability.md](../docs/modules/harness/observability.md#stable-event-ids-and-delta-attribution).
 
 ## See also
 

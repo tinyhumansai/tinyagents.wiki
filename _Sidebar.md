@@ -5,6 +5,7 @@ Recursive language-model (RLM) harness for Rust.
 **Getting started**
 
 - [Home](Home)
+- [Capabilities](Capabilities)
 - [Quick Start](Quick-Start)
 - [Examples](Examples)
 

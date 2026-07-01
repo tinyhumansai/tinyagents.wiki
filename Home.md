@@ -5,6 +5,10 @@ durable runtime where language models call models, agents call agents, graphs
 run graphs, and a model can author, compile, and run the very workflow it is
 standing inside — all as inspectable, checkpointed, policy-checked Rust.
 
+> **New here?** Jump to **[Capabilities](Capabilities)** — the single master
+> index where an agent or human can discover *every* functionality of the crate
+> in one place and branch straight to the deep page for each.
+
 The repository `README.md` is the marketing-level overview (hero, diagrams,
 30-second start). This wiki is the implementation-oriented companion: how each
 surface works, how to set things up, how to develop against the crate, and the
@@ -66,6 +70,7 @@ TinyAgents is organized around five surfaces, used consistently across the docs:
 Getting started
 
 - [Home](Home) — this page.
+- [Capabilities](Capabilities) — master index of every crate functionality.
 - [Quick Start](Quick-Start) — install, test, run an example, crate layout.
 - [Examples](Examples) — runnable graph, harness, provider, tool, structured
   output, sub-agent, and `.rag` examples.

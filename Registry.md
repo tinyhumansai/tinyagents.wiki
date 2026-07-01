@@ -36,6 +36,9 @@ process exits):
   detection, aliasing, and discovery are all scoped by kind, so `(Model, "x")`
   and `(Tool, "x")` are independent entries. Variants:
 
+  There are **11** variants (`ComponentKind::ALL`), each with a stable
+  `as_str` label:
+
   | Kind | Stores | Status |
   | --- | --- | --- |
   | `Model` | `Arc<dyn ChatModel<State>>` | executable handle |
@@ -45,16 +48,21 @@ process exits):
   | `Router` | name-only descriptor | presence only |
   | `Reducer` | name-only descriptor | presence only |
   | `Store` | name-only descriptor | reserved |
+  | `Middleware` | name-only descriptor | `"middleware"` |
+  | `Checkpointer` | name-only descriptor | `"checkpointer"` |
+  | `TaskStore` | name-only descriptor | `"task_store"` |
+  | `Listener` | name-only descriptor | `"listener"` |
 
 - `ComponentMetadata { id, kind, description, tags, aliases }` — discovery / UI
   metadata. Every registration records one (even name-only ones, where the
   description and tags start empty); it is the **source of truth for presence**.
 
 > The broader registry *spec* (`docs/modules/registry/README.md`) anticipates
-> first-class stores, middleware, listeners, and an event bus. Today the `Store`
-> kind is a reserved name-only kind and the rest live in the harness; document
-> and use what exists. (`Agent`, by contrast, is now an executable kind — see
-> below.)
+> first-class stores, middleware, listeners, and an event bus. Today `Store`,
+> `Middleware`, `Checkpointer`, `TaskStore`, and `Listener` are reserved
+> name-only kinds (their executable forms live in the harness/graph runtime);
+> document and use what exists. (`Agent`, by contrast, is now an executable
+> kind — see below.)
 
 ### The capability registry (`registry::capability`)
 
@@ -118,6 +126,55 @@ set declarative source may reference. `metadata(kind, name)` returns the
   propagated — a tool is always invoked under its canonical name).
 - `capability_resolver()` builds the language layer's `CapabilityResolver` — the
   bridge described below.
+
+## Introspection and diagnostics {#diagnostics}
+
+The registry owns live handles that cannot be serialized, but its *presence*
+metadata can be. `snapshot()` and `diagnostics()` project that metadata for
+CLIs, UIs, and audit logs.
+
+**`snapshot()`** returns a serializable `RegistrySnapshot`, sorted by
+`(kind, name)` for diff-friendly output. It enumerates both `components` (each a
+`ComponentMetadata`) **and** every alias as
+`aliases: Vec<AliasBinding { kind, alias, canonical }>`, so a tool can list the
+alternate names that resolve to each canonical component. The snapshot
+round-trips through serde, and `RegistrySnapshot::to_dot()` renders a Graphviz
+DOT view clustering components by kind.
+
+```rust
+let mut reg = CapabilityRegistry::<()>::new();
+reg.register_model("gpt-4o", model)?;
+reg.alias(ComponentKind::Model, "default", "gpt-4o")?;
+
+let snapshot = reg.snapshot();
+assert_eq!(snapshot.aliases[0].alias, "default");
+assert_eq!(snapshot.aliases[0].canonical, "gpt-4o");
+assert_eq!(snapshot.aliases[0].kind, ComponentKind::Model);
+```
+
+**`diagnostics()`** returns actionable `RegistryDiagnostic`s (sorted by
+`(kind, name)`) that the registration-time duplicate check cannot catch alone:
+
+- **alias-shadows-component** (`DiagnosticSeverity::Warning`) — an alias reuses
+  a registered component's name, so the alias is unreachable.
+- **dangling-alias** (`Error`) — an alias resolves to an unregistered name.
+- **name-reused-across-kinds** (`Warning`) — the same name is registered under
+  more than one kind. Registration rejects same-`(kind, name)` duplicates, but
+  a name shared across *different* kinds is legal and flagged for audits.
+
+```rust
+let mut reg = CapabilityRegistry::<()>::new();
+reg.register_model("shared", model)?;
+reg.register_router("shared")?; // legal: a different kind
+
+let diags = reg.diagnostics();
+assert_eq!(diags[0].name, "shared");
+assert!(diags[0].message.contains("multiple kinds"));
+```
+
+A registry built entirely through the public API — where `alias()` is
+fail-closed against shadowing and dangling targets — always reports clean
+diagnostics.
 
 ## Binding `.rag` / `.ragsh` capabilities by name
 
@@ -203,5 +260,3 @@ or capability facts about a model without a network call.
   self-authoring and sub-agent/sub-graph recursion.
 - Module spec: `docs/modules/registry/README.md`, `design.md`,
   `model-catalog.md`.
-</content>
-</invoke>

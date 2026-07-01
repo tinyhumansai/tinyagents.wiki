@@ -257,6 +257,13 @@ a distinct `ForkId { branch_index, node }`. All branches are driven to completio
   pending nodes are that branch and every later active node;
 - because branches never share mutable state, concurrency is data-race free.
 
+`graph::parallel::map_reduce` is a standalone "run N items concurrently and
+reduce" helper (independent of the executor) returning a `ParallelOutcome<T>` in
+input order with a `FailurePolicy`, plus `ParallelOptions` controls
+`with_item_timeout` / `with_total_timeout` (`TinyAgentsError::Timeout`) /
+`with_cancellation` (`TinyAgentsError::Cancelled`) — now `Clone`, not `Copy`. See
+[Parallel agents and context forking](../docs/modules/graph/parallel-agents-forking.md#map-reduce).
+
 ## Run status snapshots (`graph::status`)
 
 `GraphRunStatus` is a compact, observable summary at an execution boundary — not
@@ -384,6 +391,12 @@ model-visible name: `orchestrate_spawn`, `orchestrate_await`,
 `register_orchestration_tools` (or build them with `orchestration_tools` /
 inspect schemas via `orchestration_tool_schema(s)`).
 
+`orchestrate_list` filters through `OrchestrationTaskFilter`. Beyond the run-tree
+fields (`parent_run_id`, `root_run_id`, `thread_id`, `node_id`, `status`) it
+accepts `kind` (a task-kind label — `"graph"`, `"sub_agent"`, `"tool"`,
+`"external_process"`) and an inclusive `created_after_ms` / `created_before_ms`
+window in Unix-epoch **milliseconds** (builders: `with_kind`, `created_between`).
+
 ## Streaming and events (`graph::stream`)
 
 Attach a `GraphEventSink` with `with_event_sink(...)` to observe execution. The
@@ -448,6 +461,12 @@ fluent `assert_graph(...)` builder returns `GraphAssertions` over a `GraphRun`;
 `run_recorded` plus `GraphEventRecorder` / `StreamCollector` capture the event
 stream for ordering and content assertions.
 
+`graph::testkit::conformance` adds reusable **storage contracts** certifying
+durable backends interchangeable: `checkpointer_contract` / `taskstore_contract`
+(single-threaded), the `*_concurrent_contract(Arc<_>)` pair (shared-store writes
+each land once), and `taskstore_replay_contract(reopen)` (state survives
+re-opening — file/JSONL/SQLite, not in-memory).
+
 ## The harness boundary
 
 ```mermaid
@@ -479,5 +498,3 @@ exactly these graph types — a model can build the same workflow you can.
 - [Recursion and RLM](Recursion-and-RLM.md) — subgraphs, sub-agents, and
   self-authoring as one recursive model.
 - Module spec: `docs/modules/graph/README.md` and its sub-pages.
-</content>
-</invoke>
