@@ -18,6 +18,7 @@ Recursive language-model (RLM) harness for Rust.
 
 - [Harness](Harness)
 - [Graph Runtime](Graph-Runtime)
+- [Goals and Todos](Goals-and-Todos)
 - [Registry](Registry)
 - [Expressive Language (.rag)](Expressive-Language-RAG)
 - [REPL Language (.ragsh)](REPL-Language-RAGSH)

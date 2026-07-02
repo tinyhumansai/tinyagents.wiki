@@ -236,6 +236,31 @@ state, all without a network call.
 
 ---
 
+## 13. `goals_and_todos` (offline)
+
+```sh
+cargo run --example goals_and_todos
+```
+
+Wires the two per-thread productivity primitives — a durable **goal**
+(`graph::goals`) and a kanban **task board** (`graph::todos`) — together on one
+thread and one shared `InMemoryStore`, and lets the goal *drive* the board. A
+`ThreadGoal` ("Ship the v2 release") is the completion contract with a token
+budget; a `TaskBoard` holds three cards; a `goal_gate_node` forms a self-driving
+loop where each iteration advances the board by one kanban transition (Todo →
+InProgress → Done) and completes the goal once every card is done. The gate keeps
+looping while the goal is Active and under budget, accounting each iteration's
+token usage, and routes to `END` when the goal completes. Prints the board
+markdown and final goal status.
+
+**Recursive concept:** *intent that carries itself forward.* Durable per-thread
+state (the goal) steers a bounded graph loop that mutates other durable state
+(the board), with the graph's `recursion_limit` and the goal's budget as the two
+stop conditions — continuation without a heartbeat. See
+[Goals and Todos](Goals-and-Todos.md) for the full design.
+
+---
+
 ## Recently added capabilities
 
 Copy-pasteable snippets for the newest harness/graph/registry surfaces; each

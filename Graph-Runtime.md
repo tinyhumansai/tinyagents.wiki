@@ -397,6 +397,27 @@ accepts `kind` (a task-kind label — `"graph"`, `"sub_agent"`, `"tool"`,
 `"external_process"`) and an inclusive `created_after_ms` / `created_before_ms`
 window in Unix-epoch **milliseconds** (builders: `with_kind`, `created_between`).
 
+## Per-thread goals and task boards (`graph::goals`, `graph::todos`)
+
+Two per-thread productivity primitives ride on the graph runtime and persist on
+the [Harness](Harness.md) `Store`: a durable **goal** (one objective per thread)
+and a kanban **task board** (a list of cards per thread). A `ThreadGoal` is a
+completion contract a model creates, works across turns, and marks `Complete`; a
+`TaskBoard` holds the concrete work items with a single-`in_progress` invariant.
+Both are exposed as harness tools (`goal_get`/`goal_set`/`goal_complete` and a
+`todo` multiplexer), bound to the thread id from the tool context.
+
+The notable piece is **graph-native continuation**: instead of an out-of-band
+heartbeat, a `goal_gate_node` forms a self-driving bounded loop — wired
+`work_node → gate` with the gate a command node routing `[work_node, END]`, it
+folds each iteration's usage and loops while the goal is Active and under budget,
+with `recursion_limit` as the hard backstop. A `run_continuation_tick` driver
+covers callers that already have a scheduler.
+
+See **[Goals and Todos](Goals-and-Todos.md)** for the full treatment: data
+models, persistence, the tool surface, all three continuation primitives, and a
+runnable example.
+
 ## Streaming and events (`graph::stream`)
 
 Attach a `GraphEventSink` with `with_event_sink(...)` to observe execution. The
@@ -497,4 +518,6 @@ exactly these graph types — a model can build the same workflow you can.
 - [Registry](Registry.md) — names that `.rag`/`.ragsh` bind, including graphs.
 - [Recursion and RLM](Recursion-and-RLM.md) — subgraphs, sub-agents, and
   self-authoring as one recursive model.
+- [Goals and Todos](Goals-and-Todos.md) — per-thread goal + task-board
+  primitives and graph-native continuation.
 - Module spec: `docs/modules/graph/README.md` and its sub-pages.
