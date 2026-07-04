@@ -17,8 +17,8 @@ cargo run --example <name>
 ```
 
 The default build is **offline**: `basic_graph`, `complex_graph`,
-`durable_graph`, `agent_loop_tools`, `rag_blueprint`, and `subconscious_loop`
-run with no key and no feature flag.
+`durable_graph`, `resilient_graph`, `agent_loop_tools`, `rag_blueprint`, and
+`subconscious_loop` run with no key and no feature flag.
 
 ---
 
@@ -53,6 +53,24 @@ and the example lists the checkpoints written at each superstep boundary.
 **Recursive concept:** durability/observability of a run. Checkpoints make each
 superstep an inspectable value — the persistence foundation that lets a parent
 pause, resume, and reason about a child computation.
+
+## 2b. `resilient_graph` (offline)
+
+```sh
+cargo run --example resilient_graph
+```
+
+**Surviving network blips and restarting a failed run.** A `fetch` node fails
+its first two attempts (a simulated connectivity blip) and is absorbed by
+`with_node_retry` without operator involvement. A `commit` node then fails past
+the retry budget; on a checkpointed thread the run persists a **resumable
+failure-boundary checkpoint** and returns the error. The "outage" clears and
+`retry(thread)` restarts the run from that checkpoint to completion — or, to
+continue on user feedback, edit state with `update_state` before retrying.
+
+**Recursive concept:** fault tolerance of a run. Transient failures are retried
+in place; a hard failure becomes a durable, restartable value rather than a lost
+computation. See [fault tolerance](../docs/modules/graph/fault-tolerance.md).
 
 ## 3. `complex_graph` (offline)
 

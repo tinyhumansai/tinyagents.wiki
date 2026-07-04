@@ -177,15 +177,23 @@ harness edge, `harness::stream` exposes a `StreamSink` over `StreamChunk`s with
 selectable `StreamMode`s (messages, tools, updates, events, final). The
 `invoke_streaming*` agent-loop methods surface model deltas as the loop runs.
 
+Thinking output is a first-class side channel. `MessageDelta` carries visible
+`text` separately from `reasoning`, and `ModelDelta.reasoning` forwards the same
+field through middleware. Provider adapters map exposed thinking fragments
+(for example OpenAI-compatible `reasoning_content` / `reasoning` stream fields)
+there, so UIs can render thoughts without merging them into final assistant
+text.
+
 ## Usage and cost (`usage`, `cost`)
 
-`Usage` records `input_tokens` / `output_tokens` (plus cached-token bookkeeping)
-and `effective_total()`. The loop folds each call's `Usage` into the `AgentRun`,
-and `UsageTotals` aggregates across calls. `cost::estimate_cost(pricing, usage)`
-turns a `ModelPricing` + `Usage` into `CostTotals`. **This is where recursion
-becomes measurable:** because a child run executes through the parent's
-`RunContext`/event sink, child usage and cost roll up into the parent's totals,
-so an orchestrator can see the full cost of the subtree it spawned.
+`Usage` records `input_tokens` / `output_tokens`, cached-token bookkeeping,
+`reasoning_tokens` when the provider reports them, and `effective_total()`. The
+loop folds each call's `Usage` into the `AgentRun`, and `UsageTotals` aggregates
+across calls. `cost::estimate_cost(pricing, usage)` turns a `ModelPricing` +
+`Usage` into `CostTotals`. **This is where recursion becomes measurable:**
+because a child run executes through the parent's `RunContext`/event sink, child
+usage and cost roll up into the parent's totals, so an orchestrator can see the
+full cost of the subtree it spawned.
 
 ## Limits, retry, fallback, rate limiting (`limits`, `retry`)
 

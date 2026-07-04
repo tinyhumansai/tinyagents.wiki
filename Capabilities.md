@@ -103,6 +103,7 @@ New capabilities that harden the SDK surface. Deep docs live on the linked pages
 | Control outcomes | `AgentEvent::ControlApplied`, `MiddlewareControl::{kind,precedence}`, precedence-based `request_control` | [Harness](Harness#middleware-hooks-middleware) |
 | Tool policy enforcement | `ToolPolicyMiddleware::{require_sandbox, require_approval, enforce_result_bytes}` | [Harness](Harness#middleware-hooks-middleware) |
 | Model delta attribution | `AgentEvent::ModelDelta` now carries `run_id` | [Harness](Harness#streaming-stream-model-streaming) |
+| Thinking-token streaming | `MessageDelta.reasoning`, `ModelDelta.reasoning`, and `Usage.reasoning_tokens` keep thoughts separate from visible text | [Harness](Harness#streaming-stream-model-streaming) |
 | Budget reservation & cost | `BudgetLimits.max_cached_input_tokens`, `AgentEvent::{BudgetReserved,BudgetReconciled}`, preflight reservation | [Harness](Harness#usage-and-cost-usage-cost) |
 | Parallel map/reduce controls | `ParallelOptions::{with_item_timeout, with_total_timeout, with_cancellation}` | [Graph Runtime](Graph-Runtime#parallel-fan-out) |
 | Registry introspection | `ComponentKind` adds Middleware/Checkpointer/TaskStore/Listener; `RegistrySnapshot.aliases`; name-reuse diagnostic | [Registry](Registry#the-capability-registry-registrycapability) |

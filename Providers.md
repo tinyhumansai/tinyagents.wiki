@@ -207,6 +207,14 @@ the same normalized failure shape as non-streaming calls. This uniform shape is
 what lets sub-model, sub-agent, and sub-graph calls roll their usage, cost, and
 errors up to the parent run.
 
+Reasoning/thinking output is normalized separately from visible assistant text.
+OpenAI-compatible streams that expose `delta.reasoning_content` or
+`delta.reasoning` become `MessageDelta.reasoning`; `delta.content` remains the
+visible text channel. When usage includes
+`completion_tokens_details.reasoning_tokens`, the adapter records it as
+`Usage.reasoning_tokens` so cost and budget middleware can account for hidden
+thinking tokens without rendering them as final text.
+
 ## Provider selection from a model string
 
 `ProviderKind::infer(...)` supports LangChain-style explicit prefixes such as

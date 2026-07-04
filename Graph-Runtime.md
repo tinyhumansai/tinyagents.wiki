@@ -210,8 +210,10 @@ points run it:
 - `run_with_thread_inputs(thread_id, state, inputs)` — the threaded form of
   `run_with_inputs`.
 - `resume(thread_id, command)` / `resume_from(config, command)` — resume an
-  interrupted run from its latest checkpoint, or from a specific
+  interrupted **or failed** run from its latest checkpoint, or from a specific
   `CheckpointConfig` (thread + checkpoint id + namespace) for replay/fork.
+- `retry(thread_id)` — restart a failed run from its failure-boundary
+  checkpoint; shorthand for `resume` with an empty command.
 
 Beyond running, the compiled graph exposes **time-travel** queries against a
 checkpointer: `get_state(config)` and `get_state_history(thread_id)` read
@@ -253,8 +255,9 @@ a distinct `ForkId { branch_index, node }`. All branches are driven to completio
 
 - the reducer resolves conflicting writes deterministically (lower index first);
 - the lowest-index branch that errors or interrupts is the step's terminal
-  outcome — an error aborts the run, an interrupt persists a checkpoint whose
-  pending nodes are that branch and every later active node;
+  outcome — an error persists a resumable failure checkpoint then aborts, an
+  interrupt persists a checkpoint whose pending nodes are that branch and every
+  later active node;
 - because branches never share mutable state, concurrency is data-race free.
 
 `graph::parallel::map_reduce` is a standalone "run N items concurrently and
@@ -263,6 +266,26 @@ input order with a `FailurePolicy`, plus `ParallelOptions` controls
 `with_item_timeout` / `with_total_timeout` (`TinyAgentsError::Timeout`) /
 `with_cancellation` (`TinyAgentsError::Cancelled`) — now `Clone`, not `Copy`. See
 [Parallel agents and context forking](../docs/modules/graph/parallel-agents-forking.md#map-reduce).
+
+### Network resilience and resumable failures
+
+Two opt-in mechanisms keep a run alive through transient failure and restartable
+after a hard one:
+
+- `with_node_retry(RetryPolicy)` re-runs a node whose handler returns a
+  retryable (`Model`/`Tool`) error from its start, up to the policy cap, emitting
+  `GraphEvent::NodeRetryScheduled` and sleeping the opt-in
+  `RetryPolicy::with_backoff_sleep` backoff — a network blip is absorbed
+  transparently.
+- When a handler fails past the retry budget (or non-retryably) on a checkpointed
+  thread, the executor folds completed-branch progress into state and persists a
+  **resumable failure-boundary checkpoint** (failed node scheduled to re-run,
+  error in metadata), reports `Failed`, and returns the error. `retry(thread)`
+  restarts it; or edit state with `update_state` first to **continue on user
+  feedback**.
+
+See [fault tolerance](../docs/modules/graph/fault-tolerance.md) and the
+`resilient_graph` example.
 
 ## Run status snapshots (`graph::status`)
 
