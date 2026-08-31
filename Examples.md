@@ -1,297 +1,201 @@
 # Examples
 
-The repository keeps runnable examples under
-[`examples/`](../examples). Run every command from the repository root.
+Runnable examples live in
+[`crates/tinyagents-integration-tests/examples/`](https://github.com/tinyhumansai/tinyagents/tree/main/crates/tinyagents-integration-tests/examples).
+They belong to the `tinyagents-integration-tests` package, so run them with
+`-p`, not a bare `cargo run --example`:
 
-The catalog below is an annotated tour of **every** example, ordered from the
-simplest local graph to the most deeply recursive — an agent that authors and
-runs its own workflow. For each example: what it shows, how to run it, and which
-recursive-language-model (RLM) concept it demonstrates.
+```sh
+cargo run -p tinyagents-integration-tests --example <name>
+```
 
-Examples whose name starts with `openai_` (plus `orchestrator_subagents`) call a
-real hosted provider and require the `openai` Cargo feature and an API key:
+Run every command from the repository root.
+
+Examples whose name starts with `openai_` (plus `orchestrator_subagents`) call
+the real OpenAI API and need `OPENAI_API_KEY`:
 
 ```sh
 export OPENAI_API_KEY=...        # or copy .env.example to .env
-cargo run --example <name>
+cargo run -p tinyagents-integration-tests --example openai_chat
 ```
 
-The default build is **offline**: `basic_graph`, `complex_graph`,
-`durable_graph`, `resilient_graph`, `agent_loop_tools`, `rag_blueprint`, and
-`subconscious_loop` run with no key and no feature flag.
+Everything else — `basic_graph`, `durable_graph`, `resilient_graph`,
+`complex_graph`, `agent_loop_tools`, `rag_blueprint`, `goals_and_todos`, and
+`subconscious_loop` — runs offline with no key and no feature flag.
 
 ---
 
-## 1. `basic_graph` (offline)
-
-```sh
-cargo run --example basic_graph
-```
+## `basic_graph` (offline)
 
 A minimal durable graph: a whole-state agent/tool loop. A `GraphBuilder` over
 `Update == State` (the overwrite reducer, so each node returns the full next
-state) wires an `agent` node and a `tool` node. Conditional edges route `agent ->
-tool` while `needs_tool` is set, otherwise `agent -> END`; `tool` clears the flag
-and loops back to `agent`.
+state) wires an `agent` node and a `tool` node. Conditional edges route
+`agent -> tool` while `needs_tool` is set, otherwise `agent -> END`; `tool`
+clears the flag and loops back to `agent`.
 
-**Recursive concept:** the base case. A typed state graph *is* a loop — a model
-node and a tool node calling each other until a condition ends the run. This is
-the smallest unit the deeper examples nest and compose.
+## `durable_graph` (offline)
 
-## 2. `durable_graph` (offline)
+Partial updates, a reducer, and checkpointing. State is a `Counter`; each node
+returns a small `i64` partial update, and a `ClosureStateReducer` folds
+updates into the running counter while appending a log line. The graph runs
+on a thread backed by an `InMemoryCheckpointer`, and the example lists the
+checkpoints written at each superstep boundary.
 
-```sh
-cargo run --example durable_graph
-```
+## `resilient_graph` (offline)
 
-Durable execution with **partial updates, a reducer, and checkpointing**. State
-is a `Counter`; each node returns a small `i64` partial update, and a
-`ClosureStateReducer` folds updates into the running counter while appending an
-audit-log line. The graph runs on a thread backed by an `InMemoryCheckpointer`,
-and the example lists the checkpoints written at each superstep boundary.
+Two resilience primitives on one graph. `CompiledGraph::with_node_retry`
+re-runs a node from its start when it fails with a retryable error — here a
+`fetch` node fails its first two attempts and succeeds on the third. A
+`commit` node then fails past the retry budget entirely; on a checkpointed
+thread the run persists a resumable failure-boundary checkpoint instead of
+losing progress, and `CompiledGraph::retry` restarts the run from that
+checkpoint once the simulated outage clears.
 
-**Recursive concept:** durability/observability of a run. Checkpoints make each
-superstep an inspectable value — the persistence foundation that lets a parent
-pause, resume, and reason about a child computation.
+## `complex_graph` (offline)
 
-## 2b. `resilient_graph` (offline)
+A subgraph embedded inside a parallel fan-out/join. `dispatch` fans out via
+`Command::goto` into two branches that run concurrently. One branch
+(`branch_sub`) is a subgraph embedded with `adapter_subgraph_node`; its child
+itself embeds a further subgraph via `shared_subgraph_node`, so a value flows
+up through two levels of nesting (`0 -> +5 -> +1 = 6`). The reducer
+deterministically joins the branches before `join` finalizes the run.
 
-```sh
-cargo run --example resilient_graph
-```
+## `agent_loop_tools` (offline)
 
-**Surviving network blips and restarting a failed run.** A `fetch` node fails
-its first two attempts (a simulated connectivity blip) and is absorbed by
-`with_node_retry` without operator involvement. A `commit` node then fails past
-the retry budget; on a checkpointed thread the run persists a **resumable
-failure-boundary checkpoint** and returns the error. The "outage" clears and
-`retry(thread)` restarts the run from that checkpoint to completion — or, to
-continue on user feedback, edit state with `update_state` before retrying.
+The harness agent loop end-to-end with a real tool and no network. A
+`ScriptedModel` is scripted to first request a tool call, then, after seeing
+the tool result, produce a final answer. A small `CalculatorTool` (`add`) is
+registered so the loop has something to run — this is the model-tool-model
+loop the harness runs under every example that talks to a real provider.
 
-**Recursive concept:** fault tolerance of a run. Transient failures are retried
-in place; a hard failure becomes a durable, restartable value rather than a lost
-computation. See [fault tolerance](../docs/modules/graph/fault-tolerance.md).
+## `openai_chat` (needs `OPENAI_API_KEY`)
 
-## 3. `complex_graph` (offline)
+The simplest hosted call: register an `OpenAiModel` in an `AgentHarness`, set
+it as the default model, run one question through the default agent loop,
+and print the answer plus token usage.
 
-```sh
-cargo run --example complex_graph
-```
+## `openai_tools` (needs `OPENAI_API_KEY`)
 
-A nested **subgraph embedded inside a parallel fan-out / join**. `dispatch`
-fans out (via `Command::goto`) into two branches that run concurrently. One
-branch (`branch_sub`) is a subgraph embedded with `adapter_subgraph_node`; its
-child *itself* embeds a grandchild via `shared_subgraph_node`, so a value flows
-up through two subgraph levels (`0 -> +5 -> +1 = 6`). The reducer deterministically
-joins the branches before `join` finalizes.
+The full tool-calling loop against a real provider. A local `get_weather`
+tool is registered alongside an `OpenAiModel`; the question triggers the
+tool, the harness runs it locally, feeds the result back, and the model
+produces the final answer.
 
-**Recursive concept:** *graphs that run graphs.* A node embeds another compiled
-graph, which embeds another — a subgraph inside a subgraph — the structural form
-of recursion in the graph runtime.
-
-## 4. `agent_loop_tools` (offline)
-
-```sh
-cargo run --example agent_loop_tools
-```
-
-The harness agent loop end-to-end with a **real tool** and no network. A
-`ScriptedModel` is scripted to first request a tool call, then (after seeing the
-tool result) produce a final answer. A small `CalculatorTool` (`add`) is
-registered so the loop has something to run. This is the canonical
-model→tool→model loop that every higher example builds on.
-
-**Recursive concept:** the harness agent loop — the substrate. A sub-agent is
-just *this* loop invoked one level deeper, so understanding it is the key to the
-recursive examples.
-
-## 5. `openai_chat` (needs `OPENAI_API_KEY`)
-
-```sh
-cargo run --example openai_chat
-```
-
-The simplest hosted happy path: register an `OpenAiModel` in an `AgentHarness`,
-set it as the default model, run one question through the default agent loop, and
-print the answer plus token usage.
-
-**Recursive concept:** the leaf call. A single provider-neutral model invocation
-— the atom that recursion is built from.
-
-## 6. `openai_tools` (needs `OPENAI_API_KEY`)
-
-```sh
-cargo run --example openai_tools
-```
-
-The full tool-calling loop against a real provider. A local `get_weather` `Tool`
-is registered alongside an `OpenAiModel`; a question triggers the tool, the
-harness runs it locally, feeds the result back, and the model produces the final
-answer.
-
-**Recursive concept:** model → tool → model over the network. The tool boundary
-here is exactly the boundary a sub-agent later occupies.
-
-## 7. `openai_structured` (needs `OPENAI_API_KEY`)
-
-```sh
-cargo run --example openai_structured
-```
+## `openai_structured` (needs `OPENAI_API_KEY`)
 
 Schema-constrained output. `RunPolicy::default_response_format` is set to a
 `ResponseFormat::json_schema` describing a `{sentiment, score}` object; the
 harness attaches it to every request and extracts the parsed JSON into the
-run's structured response.
+run's `structured` field.
 
-**Recursive concept:** typed channels between levels. Structured output is how a
-parent reliably *reads* a child's result as data — the typed wire an orchestrator
-needs to route on a sub-agent's answer.
+## `openai_graph_agent` (needs `OPENAI_API_KEY`)
 
-## 8. `openai_graph_agent` (needs `OPENAI_API_KEY`)
+A durable graph whose node drives a real OpenAI-backed harness. An
+`AgentHarness` is wrapped in an `Arc` and captured in a graph-node closure;
+the graph runs `START -> agent -> END`, where the node calls the harness
+(which talks to OpenAI), stores the answer in graph state, and ends.
 
-```sh
-cargo run --example openai_graph_agent
-```
+## `local_model_probe` (needs a local OpenAI-compatible server)
 
-A durable graph whose node drives a real OpenAI-backed harness. An `AgentHarness`
-is wrapped in an `Arc`, captured in a graph-node closure, and the graph runs
-`START -> agent -> END`: the node calls the harness (which talks to OpenAI),
-stores the answer in graph state, and ends.
-
-**Recursive concept:** the two runtimes compose. The durable graph runtime and
-the harness agent loop nest cleanly — a graph node *is* an agent — which is what
-makes graph→agent→graph recursion possible.
-
-## 9. `orchestrator_subagents` (needs `OPENAI_API_KEY`)
+Runs a matrix of scenarios — plain text, tool calls, forced/required tool
+choice, parallel tool calls, streaming, JSON object/schema output, and
+`<think>`-tag leakage — directly against an `OpenAiModel` pointed at a local
+server, and prints a PASS/FAIL line per scenario:
 
 ```sh
-cargo run --example orchestrator_subagents
+OPENAI_BASE_URL=http://localhost:1234/v1 \
+OPENAI_MODEL=qwen/qwen3-4b \
+OPENAI_API_KEY=local \
+cargo run -p tinyagents-integration-tests --example local_model_probe
 ```
 
-Flagship registry showcase: an orchestrator that *designs* which sub-agents to
-call at runtime. Several specialized `SubAgent`s (`researcher`, `coder`,
-`summarizer`) — each an `OpenAiModel` with a distinct system prompt — are wrapped
-as `SubAgentTool`s and registered by name in a `CapabilityRegistry`. The flow:
+Useful for checking a local runtime (Ollama, LM Studio, llama.cpp server)
+against the same wire-format assumptions the OpenAI provider makes.
 
-1. **Register** named capabilities.
-2. **Discover** the available names + descriptions back out of the registry
-   (nothing hard-coded into the planner).
-3. **Design** — an orchestrator agent, given the task plus the discovered menu,
-   decides via structured output *which* sub-agents to invoke.
+## `orchestrator_subagents` (needs `OPENAI_API_KEY`)
+
+An orchestrator that decides at runtime which sub-agents to call, resolving
+them by name from a `CapabilityRegistry`. Three specialist sub-agents
+(`researcher`, `coder`, `summarizer`) — each an `OpenAiModel` with a distinct
+system prompt — are wrapped as `SubAgentTool`s and registered by name. The
+flow:
+
+1. **Register** the named capabilities.
+2. **Discover** the available names and descriptions back out of the
+   registry — nothing is hard-coded into the planner.
+3. **Design** — an orchestrator agent, given the task plus the discovered
+   menu, decides via structured output which sub-agents to invoke.
 4. **Bind at runtime** — each chosen name is resolved with
-   `CapabilityRegistry::tool`, the sub-agents run in parallel (`join_all`), and
-   their results are composed into a final answer.
+   `CapabilityRegistry::tool`, the sub-agents run in parallel (`join_all`),
+   and their results are composed into a final answer.
 
-**Recursive concept:** *agents calling agents.* A model decides which other
-agents to run, then runs them as tools — orchestration is one model invoking
-models, with capabilities named, discovered, and bound at runtime rather than
-wired in statically.
+The orchestrator never holds a direct handle to a sub-agent; it only knows
+names and looks them up in the registry when it decides to use one.
 
-## 10. `rag_blueprint` (offline)
+## `rag_blueprint` (offline)
 
-```sh
-cargo run --example rag_blueprint
-```
+Compiles a `.rag` blueprint (a small support-ticket workflow) and binds its
+capabilities. The example parses the source into a `Program`, `compile`s it
+into a `Blueprint`, prints the node/edge/route structure, then calls
+`bind_capabilities` to resolve the blueprint's referenced model and tools
+against a `CapabilityResolver` allowlist.
 
-Compiles the spec's `support_agent` `.rag` blueprint. The example parses the
-expressive-language source into a `Program`, `compile`s it into a `Blueprint`,
-prints the node/edge/route structure, then `bind_capabilities` resolves the
-blueprint's referenced model and tools against a `CapabilityResolver`.
+## `openai_self_blueprint` (needs `OPENAI_API_KEY`)
 
-**Recursive concept:** *programs as runtime values.* A declarative `.rag`
-workflow lowers — lexer → parser → compiler — into the same graph/harness runtime
-as hand-written Rust. This is the human-authored half of self-authoring, and the
-safe boundary the next example lets a model write into.
+OpenAI is asked to emit `.rag` source for a small agent graph (given the
+grammar plus a worked example in the system prompt). The `.rag` text is
+extracted from the reply and run through the same pipeline as a
+human-authored blueprint: `parse_str` -> `compile` -> print the `Blueprint`
+-> `bind_capabilities` against a `CapabilityResolver` allowlist -> build the
+graph with a `NodeFactory` -> run to `END`. The model only ever produces
+declarative source; it does not execute code, and the capability allowlist
+is what keeps an unexpected model or tool name from being usable. A parse or
+compile failure prints the diagnostic and the offending source instead of
+panicking.
 
-## 11. `openai_self_blueprint` (needs `OPENAI_API_KEY`)
+## `subconscious_loop` (offline)
 
-```sh
-cargo run --example openai_self_blueprint
-```
+A multi-file example under `examples/subconscious_loop/` (see its own
+[README](https://github.com/tinyhumansai/tinyagents/blob/main/crates/tinyagents-integration-tests/examples/subconscious_loop/README.md))
+that models an autonomous closed loop with three stages on the graph
+runtime: a quick layer (`frontend_agent`) that turns channel input into
+instructions and later compiles the final response, a reasoning layer
+(`agent_execution`) that does mock memory retrieval, simulates sub-agent
+work, and emits a state diff, and a subconscious layer
+(`subconscious_eval`) that consumes gated summaries and emits a steering
+directive for the next cycle. A `summarization_gate` compresses diffs and a
+`context_manager_hook` evicts history into a mock vector store once
+`context_utilization` crosses a threshold. Everything is deterministic, so
+it runs under `cargo test` as well as as a binary. Matching integration
+coverage is in `tests/e2e_subconscious_loop_example.rs`.
 
-The deepest recursion: **the agent authors its own graph.** OpenAI is asked to
-emit *only* `.rag` source for a small agent graph (given the grammar plus a
-worked example), the `.rag` text is extracted from the reply, then run through the
-*same safe pipeline* as a human-authored blueprint: `parse_str` -> `compile` ->
-print the `Blueprint` -> `bind_capabilities` against a `CapabilityResolver`
-allowlist (the policy gate — only allowlisted models/tools pass) -> `build_graph`
-with a `NodeFactory` -> run to `END`. The model never executes code; it only
-produces declarative source that a Rust-side factory materializes, and the
-capability allowlist is the safety boundary. Parse/compile failures print the
-diagnostic and the offending source instead of panicking.
+## `goals_and_todos` (offline)
 
-**Recursive concept:** *self-authoring* — a model emits a blueprint that compiles
-through the same registry-bound compiler path and runs on the same runtime the
-model is already executing in. The harness describes and re-enters itself, with
-the capability allowlist as the policy gate.
-
-## 12. `subconscious_loop` (offline)
-
-```sh
-cargo run --example subconscious_loop
-```
-
-A multi-file example (under `examples/subconscious_loop/`) that maps a
-LangGraph-style **autonomous closed-loop harness with a dedicated subconscious
-layer** onto the typed graph runtime, kept fully deterministic so it runs offline
-and under `cargo test`. The graph models three cognitive tiers — a *quick* layer
-(`frontend_agent` turns channel payloads into macro instructions, then compiles
-the final response), a *reasoning* layer (`agent_execution` does mock retrieval
-from long-term memory, simulates sub-agent execution, extracts semantic traces,
-emits a sequential world-state diff, and decides whether to escalate), and a
-*subconscious* layer (`subconscious_eval` consumes gated world summaries and
-emits a short steering directive, then resets the trigger). A
-`summarization_gate` compresses diffs and a `context_manager_hook` evicts
-semantic history into a mock vector store when `context_utilization` crosses a
-threshold. Nodes return a `StatePatch` merged through a `ClosureStateReducer`
-rather than overwriting state. The matching integration tests live in
-`tests/e2e_subconscious_loop_example.rs`.
-
-**Recursive concept:** *a runtime that steers itself.* A bounded loop feeds its
-own compressed world-state back into a subconscious node that emits steering for
-the next cycle — recursion as a self-regulating control loop over durable graph
-state, all without a network call.
+Wires a durable goal (`tinyagents_graph::goals`) and a kanban task board
+(`tinyagents_graph::todos`) together on one thread, backed by a shared
+`InMemoryStore`, and lets the goal drive the board. A `ThreadGoal` ("ship the
+v2 release") is the completion contract with a token budget; a `TaskBoard`
+holds three cards; a `goal_gate_node` loops, advancing the board by one
+kanban transition (Todo -> InProgress -> Done) per iteration, accounting
+token usage against the goal's budget, and completing the goal once every
+card is done. See [Goals and Todos](Goals-and-Todos) for the full design.
 
 ---
 
-## 13. `goals_and_todos` (offline)
+## Selected API snippets
 
-```sh
-cargo run --example goals_and_todos
-```
+Small, copy-pasteable snippets for less obvious harness/graph/registry
+behavior. Each cites the test it mirrors.
 
-Wires the two per-thread productivity primitives — a durable **goal**
-(`graph::goals`) and a kanban **task board** (`graph::todos`) — together on one
-thread and one shared `InMemoryStore`, and lets the goal *drive* the board. A
-`ThreadGoal` ("Ship the v2 release") is the completion contract with a token
-budget; a `TaskBoard` holds three cards; a `goal_gate_node` forms a self-driving
-loop where each iteration advances the board by one kanban transition (Todo →
-InProgress → Done) and completes the goal once every card is done. The gate keeps
-looping while the goal is Active and under budget, accounting each iteration's
-token usage, and routes to `END` when the goal completes. Prints the board
-markdown and final goal status.
+### Allow a retired model to resolve
 
-**Recursive concept:** *intent that carries itself forward.* Durable per-thread
-state (the goal) steers a bounded graph loop that mutates other durable state
-(the board), with the graph's `recursion_limit` and the goal's budget as the two
-stop conditions — continuation without a heartbeat. See
-[Goals and Todos](Goals-and-Todos.md) for the full design.
-
----
-
-## Recently added capabilities
-
-Copy-pasteable snippets for the newest harness/graph/registry surfaces; each
-mirrors its cited test.
-
-### Reject retired models in resolution
-
-Resolution normally skips `ModelStatus::Retired` models; set `allow_retired` to
-opt a retired model back in. *(See `src/harness/model/test.rs`
-`registry_skips_retired_models_across_every_resolution_path`.)*
+Resolution normally skips models whose profile reports `ModelStatus::Retired`;
+set `allow_retired` to opt one back in. *(See
+`crates/tinyagents-harness/src/model_registry/mod.rs`,
+`ModelRegistry::resolve`.)*
 
 ```rust
-use tinyagents::harness::model::{ModelRegistry, ModelSelection};
+use tinyagents_harness::{ModelRegistry, ModelSelection};
 
 // Without allow_retired this returns None; with it the retired model resolves.
 let binding = registry.resolve(ModelSelection {
@@ -301,16 +205,15 @@ let binding = registry.resolve(ModelSelection {
 });
 ```
 
-Emits no events; unresolved selections simply return `None`.
-
 ### Recover from unknown tool calls
 
 Turn a model's call to an unregistered tool into a recoverable tool-error
 message instead of aborting the run. *(See
-`tests/e2e_unknown_tool_policy.rs::return_tool_error_preserves_original_arguments`.)*
+`crates/tinyagents-integration-tests/tests/e2e_unknown_tool_policy.rs`,
+`return_tool_error_preserves_original_arguments`.)*
 
 ```rust
-use tinyagents::harness::runtime::{RunPolicy, UnknownToolPolicy};
+use tinyagents_harness::runtime::{RunPolicy, UnknownToolPolicy};
 
 harness.with_policy(RunPolicy {
     unknown_tool: UnknownToolPolicy::ReturnToolError,
@@ -319,20 +222,19 @@ harness.with_policy(RunPolicy {
 // The next run injects an "unknown tool `..`" message and keeps going.
 ```
 
-Emits `AgentEvent::UnknownToolCall { requested_name, arguments, recovery, .. }`
-(here `recovery == "tool_error"`, with the original arguments preserved).
+This emits `AgentEvent::UnknownToolCall { requested_name, arguments, recovery, .. }`
+with `recovery == "tool_error"`.
 
-### Workspace isolation + path enforcement
+### Workspace isolation and path enforcement
 
-Prepare an isolated workspace, enforce that every tool path stays inside it, then
-clean up — threading the descriptor into a run so tools inherit the sandbox.
-*(See `src/harness/workspace/test.rs`.)*
+Prepare an isolated workspace, enforce that every tool path stays inside it,
+then clean up. *(See `crates/tinyagents-harness/src/workspace/mod.rs`.)*
 
 ```rust
 use std::path::Path;
-use tinyagents::harness::context::{RunConfig, RunContext};
-use tinyagents::harness::events::EventSink;
-use tinyagents::harness::workspace::{
+use tinyagents_harness::context::{RunConfig, RunContext};
+use tinyagents_harness::events::EventSink;
+use tinyagents_harness::workspace::{
     SharedRootWorkspace, cleanup_workspace, prepare_workspace,
 };
 
@@ -344,19 +246,20 @@ let ctx = RunContext::new(RunConfig::new("run-7"), ()).with_workspace(ws.clone()
 cleanup_workspace(&provider, &events, &ws).await?;
 ```
 
-Emits `workspace.prepared` and `workspace.cleanup`; a blocked path emits
-`workspace.violation` and fails closed.
+A blocked path emits `workspace.violation` and fails closed; setup/teardown
+emit `workspace.prepared` and `workspace.cleanup`.
 
 ### Enforce tool policy
 
-Gate tool exposure and execution: sandboxed tools require a sandboxed workspace,
-approval-gated tools require an explicit grant, and oversized results are
-truncated. *(See `src/harness/middleware/library/test.rs`
+Gate tool exposure and execution: sandboxed tools require a sandboxed
+workspace, approval-gated tools require an explicit grant, and oversized
+results are truncated. *(See
+`crates/tinyagents-harness/src/middleware/library/test.rs`,
 `tool_policy_requires_sandbox_for_sandboxed_tool`,
 `tool_policy_truncates_oversized_results`.)*
 
 ```rust
-use tinyagents::harness::middleware::ToolPolicyMiddleware;
+use tinyagents_harness::middleware::ToolPolicyMiddleware;
 
 let mw = ToolPolicyMiddleware::new(policies) // HashMap<String, ToolPolicy>
     .require_sandbox(true)
@@ -364,19 +267,18 @@ let mw = ToolPolicyMiddleware::new(policies) // HashMap<String, ToolPolicy>
     .enforce_result_bytes(true);
 ```
 
-No dedicated event: blocked calls surface as `TinyAgentsError::Validation`, and
-oversized results are truncated in place with a `max_result_bytes` note attached.
+A blocked call surfaces as `TinyAgentsError::Validation`; an oversized result
+is truncated in place with a note attached.
 
-### Audit + inherit tool exposure
+### Inherit and narrow tool exposure
 
-`inheriting` composes a parent allow/deny with a child's so a sub-agent can only
-narrow, never widen, the exposed tools. *(See
-`src/harness/middleware/library/test.rs`
-`contextual_selection_inheriting_narrows_never_widens`,
-`contextual_selection_emits_exposure_event`.)*
+`inheriting` composes a parent allow/deny list with a child's so a sub-agent
+can only narrow, never widen, the tools exposed to it. *(See
+`crates/tinyagents-harness/src/middleware/library/test.rs`,
+`contextual_selection_inheriting_narrows_never_widens`.)*
 
 ```rust
-use tinyagents::harness::middleware::ContextualToolSelectionMiddleware;
+use tinyagents_harness::middleware::ContextualToolSelectionMiddleware;
 
 // parent allow ∩ child allow, then union of both deny lists.
 let mw = ContextualToolSelectionMiddleware::inheriting(
@@ -387,37 +289,37 @@ let mw = ContextualToolSelectionMiddleware::inheriting(
 );
 ```
 
-Emits `AgentEvent::ToolsFiltered { excluded, remaining, .. }` before the model
-call.
+Emits `AgentEvent::ToolsFiltered { excluded, remaining, .. }` before the
+model call.
 
-### Middleware control + precedence
+### Middleware control precedence
 
-Request a control outcome from middleware; the loop honors it at the checkpoint
-after the model call, keeping the highest-precedence request. *(See
-`tests/e2e_control_and_steer.rs`, `src/harness/context/test.rs`
+Request a control outcome from middleware; the loop honors it at the
+checkpoint after the model call, keeping the highest-precedence request.
+*(See `crates/tinyagents-harness/src/context/test.rs`,
 `request_control_keeps_highest_precedence`.)*
 
 ```rust
-use tinyagents::harness::context::MiddlewareControl;
+use tinyagents_harness::context::MiddlewareControl;
 
 // From inside a middleware's after_model, on `ctx: &mut RunContext`:
 ctx.request_control(MiddlewareControl::StopWithFinal("stopped".into()));
-// A stronger Interrupt would not be downgraded by a later StopWithFinal.
+// A stronger Interrupt is never downgraded by a later StopWithFinal.
 ```
 
-`StopWithFinal` ends the run (no more tools) and still emits `run.completed`
-plus `control.applied`; `Interrupt` surfaces as `TinyAgentsError::Interrupted`.
+`StopWithFinal` ends the run and still emits `run.completed` plus
+`control.applied`; `Interrupt` surfaces as `TinyAgentsError::Interrupted`.
 
-### Budget with reservation + cached-input
+### Budget with reservation and cached-input cap
 
-Preflight reserves against estimated input tokens (blocking oversized calls) and
-reconciles against actual usage; a separate cap bounds cache-read tokens. *(See
-`src/harness/middleware/library/test.rs`
+Preflight reserves against estimated input tokens (blocking oversized calls)
+and reconciles against actual usage; a separate cap bounds cache-read
+tokens. *(See `crates/tinyagents-harness/src/middleware/library/test.rs`,
 `budget_preflight_reserves_and_reconciles`,
 `budget_enforces_cached_input_token_limit`.)*
 
 ```rust
-use tinyagents::harness::middleware::{BudgetLimits, BudgetMiddleware};
+use tinyagents_harness::middleware::{BudgetLimits, BudgetMiddleware};
 
 let mw = BudgetMiddleware::new(BudgetLimits {
     max_input_tokens: Some(5),
@@ -426,36 +328,38 @@ let mw = BudgetMiddleware::new(BudgetLimits {
 });
 ```
 
-Emits `AgentEvent::BudgetReserved` on preflight and `BudgetReconciled { actual_input_tokens, .. }`
-after the call; exhaustion emits `BudgetExceeded { blocked: true, .. }` and errors
+Emits `AgentEvent::BudgetReserved` on preflight and `BudgetReconciled` after
+the call; exhaustion emits `BudgetExceeded { blocked: true, .. }` and errors
 with `TinyAgentsError::LimitExceeded`.
 
-### Stable event ids
+### Stable event ids across restarts
 
-Seed a sink with a stream id so `(stream_id, offset)` re-mints identical event
-ids across restarts/replays. *(See `src/harness/events/test.rs`
+Seed a sink with a stream id so `(stream_id, offset)` re-mints identical
+event ids across restarts or replays. *(See
+`crates/tinyagents-harness/src/events/test.rs`,
 `stream_id_prefix_makes_event_ids_stable_and_collision_free`.)*
 
 ```rust
-use tinyagents::harness::events::EventSink;
+use tinyagents_harness::events::{AgentEvent, EventSink};
 
 let sink = EventSink::with_stream_id("run-42");
-let record = sink.emit(tinyagents::harness::events::AgentEvent::StateUpdate);
+let record = sink.emit(AgentEvent::StateUpdate);
 assert_eq!(record.id.as_str(), "run-42-evt-0"); // stable across restart
 ```
 
-Ids are `"<stream_id>-evt-<offset>"`; default sinks get process-unique prefixes.
+Ids are `"<stream_id>-evt-<offset>"`; default sinks get process-unique
+prefixes instead.
 
-### Parallel map/reduce with timeouts + cancellation
+### Parallel map/reduce with timeouts and cancellation
 
-Run a fallible async closure over items with bounded concurrency, per-item and
-total timeouts, and a cancellation token — results stay in input order. *(See
-`src/graph/parallel/test.rs`.)*
+Run a fallible async closure over items with bounded concurrency, per-item
+and total timeouts, and a cancellation token; results stay in input order.
+*(See `crates/tinyagents-graph/src/parallel/`.)*
 
 ```rust
 use std::time::Duration;
-use tinyagents::harness::cancel::CancellationToken;
-use tinyagents::{ParallelOptions, map_reduce};
+use tinyagents_graph::{ParallelOptions, map_reduce};
+use tinyagents_harness::{CancellationToken, TinyAgentsError};
 
 let token = CancellationToken::new();
 let out = map_reduce(
@@ -464,24 +368,25 @@ let out = map_reduce(
         .with_item_timeout(Duration::from_millis(50))
         .with_total_timeout(Duration::from_secs(5))
         .with_cancellation(token),
-    |_index, n| async move { Ok::<_, tinyagents::TinyAgentsError>(n * 10) },
+    |_index, n| async move { Ok::<_, TinyAgentsError>(n * 10) },
 )
 .await?;
 let values: Vec<u64> = out.into_successes();
 ```
 
-No events; a total timeout yields `TinyAgentsError::Timeout`, a cancelled token `TinyAgentsError::Cancelled`.
+A total timeout yields `TinyAgentsError::Timeout`; a cancelled token yields
+`TinyAgentsError::Cancelled`.
 
-### Orchestrate list with kind + created window
+### List orchestration tasks by kind and creation window
 
-The `orchestrate_list` tool filters spawned tasks by `kind` and a creation-time
-window. *(See `src/graph/orchestration/test.rs`
-`list_tool_honors_created_window_and_kind`.)*
+The `orchestrate_list` tool filters spawned tasks by `kind` and a
+creation-time window. *(See `crates/tinyagents-graph/src/orchestration/test.rs`.)*
 
 ```rust
 use serde_json::json;
-use tinyagents::graph::orchestration::{OrchestrationTool, OrchestrationToolKind};
-use tinyagents::harness::tool::{Tool, ToolCall};
+use tinyagents_graph::{OrchestrationTool, OrchestrationToolKind};
+use tinyagents_harness::tool::Tool;
+use tinyinference::tool::ToolCall;
 
 let list = OrchestrationTool::new(OrchestrationToolKind::List, store);
 let result = list
@@ -491,16 +396,15 @@ let result = list
 // result.raw is a JSON array of matching task snapshots.
 ```
 
-No events; the tool result's `raw` holds the filtered task list.
-
 ### Registry introspection
 
-Snapshot the registry (components + aliases) for audit/UI, and run integrity
-diagnostics. *(See `src/registry/capability/test.rs` `snapshot_enumerates_aliases`,
-`diagnostics_flag_name_reused_across_kinds`.)*
+Snapshot the registry (components plus aliases) for audit or UI display, and
+run integrity diagnostics. *(See
+`crates/tinyagents-registry/src/capability/test.rs`,
+`snapshot_enumerates_aliases`, `diagnostics_flag_name_reused_across_kinds`.)*
 
 ```rust
-use tinyagents::registry::ComponentKind;
+use tinyagents_registry::ComponentKind;
 
 let snapshot = registry.snapshot();
 for a in &snapshot.aliases {
@@ -510,32 +414,30 @@ let components = snapshot.by_kind(ComponentKind::Model);
 let diagnostics = registry.diagnostics(); // e.g. a name reused across kinds
 ```
 
-No events; `snapshot` serializes for audit logs and `diagnostics` returns any
-integrity warnings.
-
 ### Storage conformance helpers
 
-Reusable contract suites prove every `TaskStore`/`Checkpointer` backend behaves
-interchangeably, including concurrent access and replay-after-restart. *(See
-`tests/conformance.rs`.)*
+Shared contract suites prove every `TaskStore`/`Checkpointer` backend behaves
+interchangeably, including concurrent access and replay after a restart.
+*(See `crates/tinyagents-integration-tests/tests/conformance.rs`.)*
 
 ```rust
-use tinyagents::graph::orchestration::{InMemoryTaskStore, JsonlTaskStore};
-use tinyagents::graph::testkit::conformance::{
-    checkpointer_concurrent_contract, taskstore_concurrent_contract, taskstore_replay_contract,
+use tinyagents_graph::{InMemoryTaskStore, JsonlTaskStore};
+use tinyagents_graph::testkit::conformance::{
+    taskstore_concurrent_contract, taskstore_replay_contract,
 };
 
 taskstore_concurrent_contract(std::sync::Arc::new(InMemoryTaskStore::new()));
 taskstore_replay_contract(|| JsonlTaskStore::open(&path).unwrap());
 ```
 
-No events; each helper panics on a contract violation, so a passing call is the assertion.
+Each helper panics on a contract violation, so a passing call is the
+assertion.
 
 ---
 
 ## Where to go next
 
-- [Harness](Harness.md) — the agent loop, sub-agents, steering, and the surfaces
-  these examples drive.
-- [Graph Runtime](Graph-Runtime.md) — subgraphs, reducers, and checkpointing.
-- [Providers](Providers.md) — configuring `OpenAiModel` and compatible hosts.
+- [Harness](Harness) — the agent loop, sub-agents, steering, and the
+  surfaces these examples drive.
+- [Graph Runtime](Graph-Runtime) — subgraphs, reducers, and checkpointing.
+- [Providers](Providers) — configuring `OpenAiModel` and compatible hosts.

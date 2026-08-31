@@ -1,77 +1,80 @@
 # Harness
 
-The **harness** (`src/harness/`) is the orchestration layer around language-model
-calls — and, in TinyAgents' recursive-language-model (RLM) framing, it is the
-*substrate that makes recursion observable*. Every model call, tool call,
-sub-agent run, and graph node ultimately bottoms out in a harness agent loop, so
-the harness is where parent/child run identity, usage roll-ups, depth limits, and
-event streams are tracked. When an agent calls another agent (a model calling a
-model), it is one harness invoking another harness one level deeper in the
-recursion tree.
+The harness (`crates/tinyagents-harness/`) is the model/tool orchestration
+layer: the agent loop, provider-neutral model calls, typed tools, middleware,
+structured output, streaming, usage/cost accounting, and observability. It
+does not depend on the graph runtime — you can run a harness agent on its own,
+without building a graph.
 
-This page is a developer deep-dive. Each section is grounded in real module and
-type names under `src/harness/` and links to the matching design note under
-[`docs/modules/harness/`](../docs/modules/harness/README.md).
+Message, model-request/response, provider, and embedding types are not owned
+by this crate. They live in the vendored `tinyinference` crate
+(`vendor/tinyinference/crates/tinyinference/`) and are used directly as
+`tinyinference::message::Message`, `tinyinference::model::ModelRequest`, and so
+on — `tinyagents-harness` is not a facade over them, it depends on them.
 
-> **Background on the RLM lineage** — see the
-> [Recursive Language Models](https://alexzhang13.github.io/blog/2025/rlm/) blog
-> and paper (Zhang, Kraska, Khattab, MIT CSAIL, 2025,
-> [arXiv:2512.24601](https://arxiv.org/abs/2512.24601)). TinyAgents is
-> *inspired by and architected around* that execution model — sub-model /
-> sub-agent / sub-graph calls as functions, persistent session values, depth
-> tracking, and trajectory logging — not a reimplementation of the paper.
+Cargo features (`crates/tinyagents-harness/Cargo.toml`, none on by default):
+`sqlite` (bundled SQLite via `rusqlite`), `tools` (pulls in `chrono-tz` for the
+built-in tool set), `multimodal` (`base64` + `flate2` for image/data-URI
+content), `tracing`.
 
 ## Module map
 
-| Module (`src/harness/…`) | Role | Design note |
-| --- | --- | --- |
-| `agent_loop` | Default model→tool→model loop | — |
-| `runtime` | `AgentHarness` facade + `RunPolicy` | — |
-| `context` | `RunConfig`, `RunContext`, depth/limit tracking | [context.md](../docs/modules/harness/context.md) |
-| `message` | Typed `Message` / `ContentBlock` chat shapes | — |
-| `ids` | Typed `RunId`/`ThreadId`/`CallId`/… identifiers | — |
-| `prompt` | Prompt templates + cache-segmented `PromptBuilder` | [prompt.md](../docs/modules/harness/prompt.md) |
-| `model` | Provider-neutral `ChatModel`, requests, responses, streams | [model.md](../docs/modules/harness/model.md) |
-| `providers` | Feature-gated provider adapters (`MockModel`, `OpenAiModel`) | — |
-| `tool` | Typed tool trait, schemas, registry | [tool.md](../docs/modules/harness/tool.md) |
-| `middleware` | before/after hooks around agent, model, tool | [middleware.md](../docs/modules/harness/middleware.md) |
-| `structured` | Typed/JSON-schema response extraction | [structured-output.md](../docs/modules/harness/structured-output.md) |
-| `stream` / model streaming | Token & event streaming | [streaming.md](../docs/modules/harness/streaming.md) |
-| `usage` | Token accounting | [usage.md](../docs/modules/harness/usage.md) |
-| `cost` | Pricing + cost roll-ups | [cost.md](../docs/modules/harness/cost.md) |
-| `limits` / `retry` | Caps, timeouts, backoff, fallback, rate limit | [limits-retry.md](../docs/modules/harness/limits-retry.md) |
-| `cache` | Local response cache + prompt-cache layout | [cache.md](../docs/modules/harness/cache.md) |
-| `memory` | Short-term thread memory / chat history | — |
-| `embeddings` | Embedding models, vector stores, retrievers | [embeddings.md](../docs/modules/harness/embeddings.md) |
-| `store` | Pluggable persistence backends | [store.md](../docs/modules/harness/store.md) |
-| `events` | Typed event stream + run status | [observability.md](../docs/modules/harness/observability.md) |
-| `observability` | Durable journals, status stores, sinks, latency metrics | [observability.md](../docs/modules/harness/observability.md) |
-| `subagent` | Agents-as-tools, reusable sessions | [subagent-steering.md](../docs/modules/harness/subagent-steering.md) |
-| `steering` | Typed runtime control of running agents | [subagent-steering.md](../docs/modules/harness/subagent-steering.md) |
-| `summarization` | Context-window-aware compaction | [summarization.md](../docs/modules/harness/summarization.md) |
-| `cancel` | Cooperative `CancellationToken` | — |
-| `testkit` | Fakes, recorders, trajectory asserts | [testkit.md](../docs/modules/harness/testkit.md) |
-
-The harness deliberately does **not** depend on the graph module: you can call a
-model or run a tool loop without constructing a graph. The graph runtime depends
-on harness traits, not the other way around.
+| Module (`crates/tinyagents-harness/src/…`) | Role |
+| --- | --- |
+| `agent_loop` | The model -> tool -> model loop, entry points on `AgentHarness` |
+| `runtime` | `AgentHarness<State, Ctx>` — registers models, tools, middleware, policy |
+| `context` | `RunConfig`, `RunContext`, depth/limit tracking |
+| `ids` | Typed `RunId`/`ThreadId`/`CallId`/… identifiers |
+| `prompt` | Prompt templates and cache-segmented `PromptBuilder` |
+| `tool` | Typed tool trait, schemas, registry |
+| `tool_calling` | Provider tool-call dialect parsing |
+| `tools` (feature `tools`) | Built-in tools |
+| `middleware` | before/after hooks around agent, model, tool calls |
+| `structured` | Typed/JSON-schema response extraction |
+| `stream` | Harness-level streaming (`StreamSink`, `StreamMode`) |
+| `cost` | Pricing and cost roll-ups (`CostTotals`) |
+| `limits` / `retry` | Caps, timeouts, backoff, fallback, rate limiting |
+| `cache` | Local response cache and prompt-cache layout |
+| `memory` | Short-term thread memory / chat history |
+| `store` | Pluggable persistence backends |
+| `events` | Typed event stream and run status |
+| `observability` | Durable journals, status stores, sinks, latency metrics, Langfuse export |
+| `subagent` | Wrapping an agent as a tool for another agent |
+| `steering` | Typed runtime control of a running agent |
+| `summarization` | Context-window-aware transcript compaction |
+| `cancel` | Cooperative `CancellationToken` |
+| `workspace` | Filesystem sandboxing for tools |
+| `artifacts` | Tool-produced artifact tracking |
+| `handoff` | Cross-run handoff records |
+| `host` | Host-provided runtime hooks |
+| `no_progress` | Detection of stalled/repeating loops |
+| `run_queue` | `RunQueue`/`QueueLane` scheduling primitives |
+| `token_estimation` | Cheap token-count estimates |
+| `model_registry` | `ModelRegistry`, name-based model selection |
+| `testkit` | Fakes, recorders, trajectory assertions |
+| `multimodal` (feature `multimodal`) | Image/data-URI content helpers |
+| `config` | Shared config types |
+| `error` | `TinyAgentsError`, `Result` |
 
 ## The agent loop (`agent_loop`)
 
-The default loop is implemented as inherent methods on
-`AgentHarness<State, Ctx>` (`src/harness/agent_loop/mod.rs`). The canonical entry
-points are:
+The loop is implemented as async methods on `AgentHarness<State, Ctx>`
+(`crates/tinyagents-harness/src/agent_loop/entry.rs`):
 
-- `invoke(state, ctx_data, config, input)` — full control over run identity and
-  context data.
+- `invoke(state, ctx_data, config, input)` — full control over run identity
+  and context data.
 - `invoke_default(state, input)` — convenience wrapper that builds a default
   `RunConfig`.
-- `invoke_in_context(state, ctx, input)` — run *inside an existing*
-  `RunContext`, which is how nested/child runs inherit parent identity.
-- `invoke_streaming*` variants — same loop, emitting `ModelStreamItem`s.
-- `*_with_status` variants — return the `AgentRun` plus a `HarnessRunStatus`.
+- `invoke_with_status` / `invoke_in_context` / `invoke_in_context_with_status`
+  — variants that run inside an existing `RunContext`, which is how a
+  sub-agent call inherits the parent's identity.
+- `invoke_streaming`, `invoke_streaming_default`,
+  `invoke_streaming_in_context[_with_status]` — the same loop, emitting
+  `ModelStreamItem`s.
+- `invoke_collecting_partial` / `invoke_in_context_collecting_partial` —
+  streaming variants that also collect the final `AgentRun`.
 
-The lifecycle (model→tool→model) is:
+The lifecycle (model -> tool -> model):
 
 ```text
 input messages
@@ -79,7 +82,7 @@ input messages
   -> before_agent middleware
   -> loop:
        enforce model-call cap + wall-clock deadline (fail-closed)
-       build ModelRequest (messages + tool schemas + default response format)
+       build ModelRequest (messages + tool schemas + response format)
        before_model middleware; emit ModelStarted
        resolve + invoke model (with retry + fallback)
        after_model middleware; emit ModelCompleted; fold Usage into AgentRun
@@ -90,386 +93,295 @@ input messages
   -> after_agent middleware; emit RunCompleted
 ```
 
-On error the loop emits `RunFailed`, fans the error through `on_error`
-middleware, and returns it. The loop is intentionally **sleep-free**: retry
-backoff durations are *computed* via `RetryPolicy::backoff_for_attempt` but the
-loop itself does not block, keeping tests deterministic.
+On error the loop emits `RunFailed`, runs `on_error` middleware, and returns
+the error. Retry backoff is computed via `RetryPolicy::backoff_for_attempt`
+without the loop itself sleeping, which keeps tests deterministic.
 
-The accumulated result is `AgentRun` (`harness::middleware::AgentRun`), holding
-the final messages, folded `Usage`, and any extracted structured response.
+`AgentRun` (from `middleware::AgentRun`) holds the final messages, folded
+`Usage`, and any extracted structured response.
 
-## Provider-neutral model calls (`model`, `providers`)
+## Provider-neutral model calls
 
-All model invocation goes through one trait (`harness::model::ChatModel<State>`)
-with `invoke` (unary) and `stream` (incremental) methods. A call is described by
-`ModelRequest` (built fluently with `ModelRequest::new(messages).with_tools(…)
-.with_tool_choice(…).with_response_format(…).with_model_hint(…)
-.with_required_capabilities(…)`) and answered by `ModelResponse`, which carries
-the assistant message, `Usage`, finish reason, and a `ResolvedModel` recording
-*which* concrete provider/model actually served the call.
+Model invocation goes through `tinyinference::model::ChatModel<State>`, with
+`invoke` (unary) and `stream` (incremental). A call is a `ModelRequest`,
+answered by a `ModelResponse` carrying the assistant message, `Usage`, finish
+reason, and a `ResolvedModel` recording which provider/model actually served
+the call. `tinyagents_harness::model_registry::ModelRegistry` resolves a named
+model registration to a concrete `ChatModel` handle; `ModelSelection` and
+`ResolvedModelBinding` record what was chosen and why.
 
-Model selection is explicit and reusable. `ModelRegistry` resolves a call through
-`ModelSelection` / `ModelHint` against a `CapabilitySet` (see `ModelProfile`,
-`Modalities`, `ModelStatus`), and records the choice as a `ResolvedModel` with a
-`ModelResolutionSource`. This lets a parent and its sub-agents reason about model
-identity consistently across the recursion tree.
-
-**Model lifecycle gating.** `ModelRegistry::resolve` skips any candidate whose
-profile reports `ModelStatus::Retired` across *every* resolution path (override,
-state reuse, hint, agent default, registry default), so a provider-retired model
-is never selected by accident — a higher-priority retired hint is passed over for
-a live one. `ModelProfile::is_usable()` is `true` for any status except
-`Retired`; `is_deprecated()` covers both `Deprecated` and `Retired` (deprecated
-models stay selectable but flagged). Opt back in for historical replay with
-`ModelSelection { allow_retired: true, .. }`. See
-[model.md](../docs/modules/harness/model.md).
-
-`providers` holds the adapters:
-
-- `MockModel` / the `providers` test models (`echo`, `constant`, scripted
-  responses) — the default **offline** build.
-- `OpenAiModel` (behind the `openai` Cargo feature). Despite the name it speaks
-  the OpenAI Chat Completions wire format to *many* hosts via `ProviderSpec` /
-  `ProviderKind`: constructors include `deepseek`, `anthropic`, `groq`, `xai`,
-  `openrouter`, `together`, `mistral`, `ollama`, and `compatible(...)` for any
-  OpenAI-compatible endpoint, plus `from_env` / `from_spec_env`.
+`tinyinference::providers` holds the adapters: `MockModel` for offline tests,
+and `OpenAiModel`, which speaks the OpenAI Chat Completions wire format and
+also serves every OpenAI-compatible endpoint through preset constructors
+(`deepseek`, `anthropic`, `groq`, `xai`, `openrouter`, `together`, `mistral`,
+`ollama`, plus `compatible(base_url, model)` for anything else). See
+[Providers](Providers).
 
 ## Typed tools (`tool`)
 
-Tools implement `harness::tool::Tool<State>` with `name`, `description`,
-`schema() -> ToolSchema`, and an async `call(state, ctx, call) -> Result<ToolResult>`.
-`ToolCall` carries an id, name, and JSON `arguments`; `ToolResult` is built with
-`ToolResult::text(...)` / `ToolResult::error(...)` and exposes `is_error()`.
-`ToolRegistry` keys tools by name and is consulted by the loop when an assistant
-message requests a tool. `ToolDelta` carries incremental tool progress for
-streaming.
+Tools implement `tinyagents_harness::tool::Tool<State>` with `name`,
+`description`, `schema() -> ToolSchema`, and an async
+`call(state, ctx, call) -> Result<ToolResult>`. `ToolCall` (from
+`tinyinference::tool`) carries an id, name, and JSON arguments; `ToolResult` is
+built with `ToolResult::text(...)` / `ToolResult::error(...)`. `ToolRegistry`
+keys tools by name and is consulted by the loop when the model requests one.
 
-Crucially, a **whole agent can be a tool** — see [Sub-agents](#sub-agents-agents-as-tools-subagent).
+An entire agent can be exposed as a tool — see [Sub-agents](#sub-agents).
 
-## Middleware hooks (`middleware`)
+## Middleware (`middleware`)
 
-`harness::middleware::Middleware<State, Ctx>` exposes the cross-cutting hooks the
-loop fans out to: `before_agent` / `after_agent`, `before_model` /
-`on_model_delta` / `after_model`, `before_tool` / `on_tool_delta` /
-`after_tool`, and `on_error`. They are ordered through a `MiddlewareStack`
-(`before_*` in registration order, `after_*` in reverse). `HookCounts` records
-how often each hook fired. Built-in middleware lives here too:
-`LoggingMiddleware`, `MessageTrimMiddleware`, `ContextCompressionMiddleware`,
-`PromptCacheGuardMiddleware`, and `UsageAccountingMiddleware`.
+`Middleware<State, Ctx>` exposes hooks the loop calls into:
+`before_agent`/`after_agent`, `before_model`/`on_model_delta`/`after_model`,
+`before_tool`/`on_tool_delta`/`after_tool`, and `on_error`. They run through a
+`MiddlewareStack` (`before_*` in registration order, `after_*` in reverse).
+Built-ins under `middleware::library` include logging, message trimming,
+context compression, prompt-cache guarding, and usage accounting middleware.
 
 ## Structured output (`structured`)
 
 `StructuredExtractor` extracts a typed value from the final `ModelResponse`
-according to a `StructuredStrategy` (`StructuredStrategy::for_profile(...)`
-chooses a provider-appropriate strategy). `response_format_for_strategy(...)`
-maps a strategy onto a `ResponseFormat` (`Text`, `json_schema`, provider-native,
-or a tool-call strategy). The parsed value lands in `StructuredOutput`, which
-exposes `as_value()` and `parse::<T>()`. Set
-`RunPolicy::default_response_format` to attach a schema to every model request in
-a run; the loop runs extraction automatically before completing.
+according to a `StructuredStrategy`. `response_format_for_strategy(...)` maps
+a strategy onto a `ResponseFormat`. The parsed value lands in
+`StructuredOutput`, exposing `as_value()` and `parse::<T>()`. Set
+`RunPolicy::default_response_format` to attach a schema to every model
+request in a run; the loop runs extraction automatically before completing.
+See the `openai_structured` example.
 
-## Streaming (`stream`, model streaming)
+## Streaming (`stream`)
 
-Two layers cooperate. At the provider edge, `ChatModel::stream` yields a
-`ModelStream` of `ModelStreamItem`s; `StreamAccumulator` (or the
-`collect_model_stream` helper) folds them back into a `ModelResponse`. At the
-harness edge, `harness::stream` exposes a `StreamSink` over `StreamChunk`s with
-selectable `StreamMode`s (messages, tools, updates, events, final). The
-`invoke_streaming*` agent-loop methods surface model deltas as the loop runs.
+At the provider edge, `ChatModel::stream` yields a `ModelStream` of
+`ModelStreamItem`s. At the harness edge, `stream::StreamSink` exposes
+`StreamChunk`s with selectable `StreamMode`s. The `invoke_streaming*`
+agent-loop methods surface model deltas as the loop runs.
 
-Thinking output is a first-class side channel. `MessageDelta` carries visible
-`text` separately from `reasoning`, and `ModelDelta.reasoning` forwards the same
-field through middleware. Provider adapters map exposed thinking fragments
-(for example OpenAI-compatible `reasoning_content` / `reasoning` stream fields)
-there, so UIs can render thoughts without merging them into final assistant
-text.
+## Usage and cost (`cost`)
 
-## Usage and cost (`usage`, `cost`)
+`Usage` (from `tinyinference::usage`) records input/output tokens, cached-token
+bookkeeping, and reasoning tokens when a provider reports them. The loop folds
+each call's `Usage` into the `AgentRun`. `cost::estimate_cost(pricing, usage)`
+turns a `tinyagents_registry::ModelPricing` and `Usage` into `CostTotals`.
+Because a sub-agent call executes through the parent's `RunContext`, child
+usage and cost roll up into the parent's totals.
 
-`Usage` records `input_tokens` / `output_tokens`, cached-token bookkeeping,
-`reasoning_tokens` when the provider reports them, and `effective_total()`. The
-loop folds each call's `Usage` into the `AgentRun`, and `UsageTotals` aggregates
-across calls. `cost::estimate_cost(pricing, usage)` turns a `ModelPricing` +
-`Usage` into `CostTotals`. **This is where recursion becomes measurable:**
-because a child run executes through the parent's `RunContext`/event sink, child
-usage and cost roll up into the parent's totals, so an orchestrator can see the
-full cost of the subtree it spawned.
+## Limits, retry, fallback (`limits`, `retry`)
 
-## Limits, retry, fallback, rate limiting (`limits`, `retry`)
-
-`RunLimits` (built via `with_max_model_calls`, `with_max_tool_calls`,
+`RunLimits` (`with_max_model_calls`, `with_max_tool_calls`,
 `with_max_wall_clock_ms`, `with_max_retries_per_call`, `with_max_concurrency`,
-and **`with_max_depth`**) is enforced fail-closed by a `LimitTracker` and by the
-loop itself. Reaching a cap returns `TinyAgentsError::LimitExceeded`; the
-deadline returns `TinyAgentsError::Timeout`.
+`with_max_depth`) is enforced fail-closed. Reaching a cap returns
+`TinyAgentsError::LimitExceeded`; the deadline returns
+`TinyAgentsError::Timeout`. `max_depth` bounds how deep nested sub-agents may
+recurse — exceeding it fails with `TinyAgentsError::SubAgentDepth`.
 
-`max_depth` is the **recursion limit**: it bounds how deep nested sub-agents (or
-subgraphs) may recurse. An invocation whose child depth would exceed the cap
-fails with `TinyAgentsError::SubAgentDepth`.
+`retry` provides `RetryPolicy` (attempts, backoff, multiplier, jitter), an
+`is_retryable(err)` classifier, `FallbackPolicy` (an ordered model fallback
+chain), and a token-bucket `RateLimiter`.
 
-`retry` provides `RetryPolicy` (attempts, backoff, multiplier, jitter), the
-`is_retryable(err)` classifier (only network/timeout/rate-limit/5xx by default),
-`FallbackPolicy` (an ordered model fallback chain — `next_after(current)`), and a
-token-bucket `RateLimiter`.
+Bound per-tool timeouts by installing `ToolTimeoutSettings` on the harness:
+
+```rust
+use tinyagents_harness::runtime::AgentHarness;
+use tinyagents_harness::tool::ToolTimeoutSettings;
+
+let mut harness: AgentHarness<()> = AgentHarness::new();
+harness.with_tool_timeout_settings(ToolTimeoutSettings::new(
+    120_000, // inherited default
+    1_000,   // minimum explicit budget
+    3_600_000, // maximum explicit budget
+    5_000,   // scheduling grace for explicit budgets
+));
+```
+
+Tools return `ToolTimeout::Inherit` by default; a tool may opt out with
+`Unbounded` or request a clamped, explicit `Millis` budget. A per-tool
+deadline produces a recoverable tool-error message and the agent loop
+continues so the model can retry or choose another tool; the run's
+wall-clock deadline stays the outer hard abort.
 
 ## Cache (`cache`)
 
-`cache` separates two distinct ideas:
+Two distinct ideas:
 
 - **Local response cache** — `ResponseCache` (with `InMemoryResponseCache`),
   keyed by `cache_key(request)`. Attach it with
-  `AgentHarness::with_response_cache`; the loop then checks it before each
-  provider call and stores successful responses, emitting `cache.hit` /
-  `cache.miss` events. Because the cache is owned by the harness, a repeated
-  identical request — even across separate runs — can be served from an earlier
-  result.
-- **Provider prompt/KV-cache layout** — `PromptCacheLayout` (and
-  `CacheLayoutEvent`) make the stable prompt prefix explicit so middleware that
-  edits model-visible prompt segments can be detected
-  (`is_prefix_stable_against`). `CachePolicy` gates both behaviors.
-  `thread_id` should be propagated through parent agents, sub-agents, subgraphs,
-  and nested harness calls so provider caches see one stable logical
-  conversation. Provider adapters may map that stable identity into required
-  cache/user headers when a backend, such as Fireworks-style prefix caching,
-  requires explicit cache attribution.
+  `AgentHarness::with_response_cache`; the loop checks it before each
+  provider call and stores successful responses.
+- **Provider prompt/KV-cache layout** — `PromptCacheLayout` makes the stable
+  prompt prefix explicit so middleware editing model-visible prompt segments
+  can be detected. Keep `thread_id` stable across parent agents, sub-agents,
+  and nested harness calls so a provider's prompt cache sees one logical
+  conversation.
 
-## Memory, embeddings, retrieval (`memory`, `embeddings`)
+## Memory (`memory`)
 
 `memory` owns conversation continuity: the `ChatHistory` trait
-(`InMemoryChatHistory`, `StoreChatHistory<S>`) and `ShortTermMemory<H>`, which is
-loaded before a loop and saved after, optionally trimmed. `MemoryScope`
-distinguishes short- vs long-term data.
+(`InMemoryChatHistory`, `StoreChatHistory<S>`) and `ShortTermMemory<H>`, loaded
+before a loop and saved after. Embedding-based retrieval
+(`tinyinference::embeddings`: `EmbeddingModel`, `VectorStore`, `Retriever`,
+`cosine_similarity`) lives in `tinyinference`, not in this crate.
 
-`embeddings` provides retrieval-augmented context: the `EmbeddingModel` trait
-(`MockEmbeddingModel`; `OpenAiEmbeddingModel` behind the feature), a `VectorStore`
-trait (`InMemoryVectorStore`), `cosine_similarity`, and a `Retriever` whose
-`index(docs)` / `retrieve(query, top_k) -> Vec<ScoredDoc>` close the loop. In the
-RLM framing, retrieval is how an agent pulls *snippets* of a large external
-environment into context instead of stuffing the whole thing into one window.
+## Sub-agents
 
-## Sub-agents (agents as tools) (`subagent`)
-
-This is the core recursive surface. A `SubAgent<State, Ctx>` wraps an
+A `SubAgent<State, Ctx>` (`subagent::types::SubAgent`) wraps an
 `Arc<AgentHarness>` plus a stable `name`, `description`, and optional
-`system_prompt`. Invoking it always produces a **child run one level deeper** in
-the recursion tree:
+`system_prompt`:
 
 - `SubAgent::invoke` / `invoke_with_events` run a fresh child loop.
-- `SubAgent::invoke_in_parent(state, ctx_data, parent, input)` threads the *live*
-  parent `RunContext`, so the child inherits the parent's depth and event sink —
-  the child runs at `parent.depth() + 1` and its events (and usage) surface on
-  the parent's stream. It emits `SubAgentStarted` / `SubAgentCompleted` around
-  the child loop, making the recursion observable.
-- `SubAgentTool` adapts a sub-agent into a `Tool`, so a parent model can call an
-  entire agent the same way it calls any tool — **a model calling a model**. The
-  child input is read from the `SUBAGENT_INPUT_FIELD` (`"input"`) argument. Depth
-  is fixed at construction (`with_parent_depth`) because the `Tool` trait gives
-  `call` no live parent context.
-- When a sub-agent invoked through `SubAgentTool` hits a child run limit
-  (`max_model_calls`, `max_tool_calls`, wall-clock timeout, or depth), the tool
-  returns an error `ToolResult` telling the parent orchestrator the delegated
-  agent hit its limit. The parent run can continue and decide whether to narrow,
-  split, retry, or report the task instead of mistaking the child limit for a
-  completed answer.
-- `SubAgentSession` keeps the *same* sub-agent alive across turns, accumulating a
-  transcript (post-completion reuse, e.g. human-in-the-loop). Each reuse emits
-  `SubAgentReused`.
+- `SubAgent::invoke_in_parent(state, ctx_data, parent, input)` threads the
+  live parent `RunContext`, so the child runs at `parent.depth() + 1` and its
+  events and usage surface on the parent's stream.
+- `SubAgentTool` adapts a sub-agent into a `Tool`, so a parent model calls an
+  entire agent the way it calls any other tool. The child input is read from
+  the `SUBAGENT_INPUT_FIELD` (`"input"`) argument. Depth is fixed at
+  construction (`with_parent_depth`) because `Tool::call` has no live parent
+  context.
+- If a sub-agent invoked through `SubAgentTool` hits a child run limit, the
+  tool returns an error `ToolResult` telling the parent it hit its limit,
+  rather than mistaking a partial answer for a complete one.
+- `SubAgentSession` keeps the same sub-agent alive across turns, accumulating
+  a transcript for reuse (for example human-in-the-loop follow-up).
 
-Depth is bounded by `RunLimits::max_depth`; overrunning it yields
-`TinyAgentsError::SubAgentDepth`. The graph analogue is `graph::subgraph`
-(`SubAgentNode`), where a node embeds another compiled graph with the same depth
-tracking.
+The graph equivalent is `tinyagents_graph::subagent_node` (`SubAgentNode`),
+where a graph node embeds another compiled graph instead of a plain harness
+agent. See the `orchestrator_subagents` example.
 
 ## Steering (`steering`)
 
-Steering is typed runtime control of an *already-running* agent (distinct from
-sub-agent reuse, which acts between runs). An orchestrator — a parent agent, a
-human UI, a graph supervisor, or a test — holds a cloneable `SteeringHandle`,
-calls `send(command)`, and the loop `drain`s pending commands at a **safe
-checkpoint** (before each model call). Commands are `SteeringCommand`: `Pause`,
-`Resume`, `Cancel`, `InjectMessage`, `Redirect { instruction }`, and
-`SetMetadata`. Each command reports its `SteeringCommandKind` (via `kind()`),
-which a `SteeringPolicy` allowlist checks
-(`SteeringPolicy::new` permits nothing by default; `allow_all` for tests), and a
-disallowed command is rejected with `TinyAgentsError::Steering`. Applying a batch
-yields a `SteeringOutcome` (`Continue` / `Pause` / `Cancel`). Commands are
-`Serialize`/`Deserialize`, so steering can be logged, transported, and replayed.
+Steering is typed runtime control of an already-running agent, distinct from
+sub-agent session reuse (which acts between runs). A `SteeringHandle` sends a
+`SteeringCommand` — `Pause`, `PauseWith { reason }`, `Resume`, `Cancel`,
+`InjectMessage(Message)`, `Redirect { instruction }`, or `SetMetadata` — and
+the loop drains pending commands at a safe checkpoint (before each model
+call). A `SteeringPolicy` allowlist checks each command's
+`SteeringCommandKind` (`SteeringPolicy::new` permits nothing by default;
+`allow_all` is for tests); a disallowed command is rejected with
+`TinyAgentsError::Steering`. Applying a batch yields a `SteeringOutcome`
+(`Continue` / `Pause` / `Cancel`).
 
-## Summarization (context-window-aware) (`summarization`)
+## Summarization (`summarization`)
 
-`summarization` keeps the working transcript inside the model's context window.
 `estimate_tokens(text)` and `TokenEstimate` provide a cheap budget;
 `trim_messages(messages, strategy)` applies a `TrimStrategy`; and
-`SummarizationPolicy` decides *when* to compact. A policy can be derived from the
-model's own profile — `SummarizationPolicy::from_profile(profile, threshold)` and
-`with_context_window(max_input_tokens)` — so the trigger budget scales with the
-target model. `should_summarize(messages)` and `plan(messages)` split the
-transcript into a "summarize these / keep these" partition, the `Summarizer`
-trait (with `ConcatSummarizer`) produces the summary, and `SummaryRecord` /
-`CompressionProvenance` record what was compressed so the compaction is
-auditable. This matters for recursion: deep sub-agent transcripts stay bounded
-instead of blowing the parent's budget.
+`SummarizationPolicy` decides when to compact, optionally derived from a
+model's own profile (`from_profile`, `with_context_window`).
+`should_summarize(messages)` / `plan(messages)` split the transcript, the
+`Summarizer` trait (with `ConcatSummarizer`) produces the summary, and
+`SummaryRecord` / `CompressionProvenance` record what was compressed.
 
-## Events and run status (`events`)
+## Events and observability (`events`, `observability`)
 
-`events` is the observability spine. `AgentEvent` enumerates lifecycle
-boundaries — run, model (incl. `ModelDelta`), tool, middleware, sub-agent,
-cache hit/miss, retry/rate-limit/fallback, route selection, usage/cost,
-limit-reached (`LimitKind`), memory, and compression. Events flow
-through an `EventSink` to `EventListener`s (e.g. `RecordingListener`), are
-journaled in an `EventJournal` (with `replay_from(offset)`), and the run's
-overall state is `HarnessRunStatus`. Because child runs share the parent's
-`EventSink`, a single stream shows the *entire recursion tree* — parent and child
-model/tool/sub-agent events interleaved with correct `depth` annotations.
+`events::AgentEvent` enumerates lifecycle boundaries — run, model, tool,
+middleware, sub-agent, cache hit/miss, retry/rate-limit/fallback, usage/cost,
+limit-reached, memory, compression. Events flow through an `EventSink` to
+listeners and are journaled in an `EventJournal`; a run's overall state is
+`HarnessRunStatus`. Because a child run shares the parent's `EventSink`, one
+stream shows the whole call tree with correct depth annotations.
 
-## Durable observability (`observability`)
+`observability` is the durable side: `AgentObservation` wraps each event with
+correlation metadata (`event_id`, `run_id`, `parent_run_id`/`root_run_id`,
+stream offset, timestamp). `HarnessEventJournal` (`InMemoryEventJournal`,
+`StoreEventJournal<A>`) durably records observations; `HarnessStatusStore`
+(`InMemoryStatusStore`) snapshots run status. Sinks compose:
+`FanOutSink` (multiplex), `RedactingSink` (scrub sensitive fields),
+`JournalSink` (write through to a journal), `JsonlSink` (append JSONL).
+`AgentLatencyMetrics::from_record(...)` summarizes a run's timing.
 
-While `events` is the *in-memory* spine, `harness::observability` is the
-**durable** side that a journal or external trace needs without a live broadcast.
-`AgentObservation` wraps each `AgentEvent` with the correlation metadata a trace
-backend needs — `event_id`, `run_id`, `parent_run_id` / `root_run_id` lineage,
-the stream `offset`, and a `ts_ms` wall-clock timestamp — so the whole recursion
-tree can be reconstructed off-process. Persistence is pluggable: the
-`HarnessEventJournal` trait (`InMemoryEventJournal`, `StoreEventJournal<A>` over
-an `AppendStore`) durably records observations, and the `HarnessStatusStore`
-trait (`InMemoryStatusStore`) snapshots `HarnessRunStatus`. Sinks compose over an
-`EventSink`: `FanOutSink` (multiplex), `RedactingSink` (scrub sensitive fields),
-`JournalSink` (write through to a journal), and `JsonlSink` (append JSONL).
-`AgentLatencyMetrics::from_record(...)` summarizes a run's timing —
-`run_elapsed_ms`, per-call `AgentCallLatency` lists, and `total_model_ms` /
-`max_model_ms` / `total_tool_ms` / `max_tool_ms` roll-ups — turning the event
-record into measurable latency across the subtree.
+Export observations to Langfuse:
 
-## Messages and typed identifiers (`message`, `ids`)
+```rust
+use tinyagents_harness::{LangfuseClient, LangfuseTraceConfig};
 
-`harness::message` owns the chat shapes the loop carries: `Message`
-(`SystemMessage`, `UserMessage`, `AssistantMessage`, `ToolMessage`), the
-`ContentBlock` enum (with `ImageRef` for multimodal content), and `MessageDelta`
-for streaming. `harness::ids` defines the newtype identifiers that thread
-parent/child lineage through every layer — `RunId`, `ThreadId`, `CallId`,
-`EventId`, `ComponentId`, `GraphId`, `NodeId`, `TaskId`, `SessionId`, `CellId`,
-`CheckpointId`, and `InterruptId` — plus the `ExecutionStatus` and `HarnessPhase`
-enums. Stable typed ids are what let usage, events, and caches all agree on
-*which* run in the recursion tree they describe.
+let client = LangfuseClient::proxy("https://api.tinyhumans.ai", backend_jwt)?;
+client
+    .send_observations(
+        LangfuseTraceConfig {
+            user_id: Some("user_123".to_string()),
+            session_id: Some("thread_abc".to_string()),
+            ..Default::default()
+        },
+        &observations,
+    )
+    .await?;
+```
 
-## Prompt templates and cache-segmented prompts (`prompt`)
+`LangfuseClient::proxy` sends through a backend `/telemetry/langfuse/ingestion`
+endpoint with bearer auth; `LangfuseClient::direct(langfuse_url, public_key,
+secret_key)` talks to Langfuse directly. `tinyagents_graph::GraphLangfuseExporter`
+reuses the same transport for graph runs (see [Graph Runtime](Graph-Runtime)).
 
-`harness::prompt` builds model-visible prompts deterministically. `PromptTemplate`
-renders `{{var}}` substitutions (`render`, `render_system`, `render_user`,
-`render_assistant`) with a `TemplateRole`, and `MessagesTemplate` renders an
-ordered multi-message conversation. `PromptBuilder` assembles a request out of
-named, ordered segments — `push_system`, `push_tools_segment`,
-`push_instructions`, `push_history`, and `push_volatile` — then `build(tail)`
-emits a `ModelRequest`. Because the stable segments come before the volatile
-ones, `fingerprint()` identifies the cacheable prefix, which is exactly what the
-`PromptCacheLayout` machinery in [`cache`](#cache-cache) needs to keep a
-provider's prompt/KV cache stable across turns.
+## Prompt templates (`prompt`)
+
+`PromptTemplate` renders `{{var}}` substitutions with a `TemplateRole`, and
+`MessagesTemplate` renders an ordered multi-message conversation.
+`PromptBuilder` assembles a request out of named, ordered segments —
+`push_system`, `push_tools_segment`, `push_instructions`, `push_history`,
+`push_volatile` — then `build(tail)` emits a `ModelRequest`. Stable segments
+before volatile ones let `fingerprint()` identify the cacheable prefix, used
+by the prompt-cache layout in `cache`.
 
 ## Testkit (`testkit`)
 
-`harness::testkit` makes the loop deterministically testable: `ScriptedModel` /
-`StreamingMock` / `SlowModel` fake providers, `FakeTool`, `DeterministicClock`,
-`DeterministicIds`, `EventRecorder`, and a `Trajectory` assertion helper
-(`from_events(...).assert_tool_called(...)`, `assert_model_called_times(n)`,
-`assert_order(&[...])`, `assert_completed()`). Trajectory assertions are how you
-verify the *shape* of a recursive run — that the orchestrator called the model,
-then a sub-agent tool, then the model again, and completed.
+`ScriptedModel` / `StreamingMock` / `SlowModel` fake providers, `FakeTool`,
+`DeterministicClock`, `DeterministicIds`, `EventRecorder`, and a `Trajectory`
+assertion helper (`from_events(...).assert_tool_called(...)`,
+`assert_model_called_times(n)`, `assert_order(&[...])`, `assert_completed()`)
+make loop behavior deterministically testable.
 
 ## Unknown-tool recovery
 
 When a model calls an unregistered tool, `RunPolicy::unknown_tool:
-UnknownToolPolicy` decides what the loop does: `Fail` (default) aborts with
+UnknownToolPolicy` decides what happens: `Fail` (default) aborts with
 `TinyAgentsError::ToolNotFound`; `ReturnToolError` injects a tool-error result
-(naming the requested tool and echoing its arguments) and continues so the model
-can retry; `Rewrite { tool_name }` retargets the call to a fixed compatibility
-tool and retries the lookup once (falling back to `ReturnToolError` if that
-target is also missing). Every recovery consumes a tool-call slot (bounded by
-`max_tool_calls`) and emits `AgentEvent::UnknownToolCall { call_id,
-requested_name, arguments, recovery }`, preserving the original `arguments` for
-repair/analysis. See [tool.md](../docs/modules/harness/tool.md#unknown-tool-recovery).
+and continues so the model can retry; `Rewrite { tool_name }` retargets the
+call to a fixed compatibility tool once, falling back to `ReturnToolError` if
+that target is also missing. Every recovery consumes a tool-call slot and
+emits `AgentEvent::UnknownToolCall`.
 
-## Workspace isolation
+## Workspace isolation (`workspace`)
 
-`harness::workspace` owns the SDK-neutral hooks for tools that run over real
-files. A `WorkspaceDescriptor` (root + trusted roots + `policy_id` +
-`SandboxMode`) tells a tool which paths it may touch;
-`RunContext::with_workspace(descriptor)` threads it into every
-`ToolExecutionContext` so a tool reads its allowed root from context, not a
-global. `WorkspaceIsolation` providers prepare/tear down per-agent environments
-(`SharedRootWorkspace` is the built-in), driven by `prepare_workspace` /
-`cleanup_workspace` which emit `WorkspacePrepared` / `WorkspaceCleanup`.
-`WorkspaceDescriptor::enforce(path, &events)` is a fail-closed lexical gate: an
-out-of-root path emits `WorkspaceViolation` and returns
-`TinyAgentsError::Validation`. See
-[workspace.md](../docs/modules/harness/workspace.md).
+A `WorkspaceDescriptor` (root, trusted roots, `policy_id`, `SandboxMode`)
+tells a tool which paths it may touch; `RunContext::with_workspace(descriptor)`
+threads it into every tool call context. `WorkspaceIsolation` providers
+prepare and tear down per-agent environments (`SharedRootWorkspace` is the
+built-in). `WorkspaceDescriptor::enforce(path, &events)` is a fail-closed
+lexical gate: an out-of-root path emits `WorkspaceViolation` and returns
+`TinyAgentsError::Validation`.
 
 ## Tool policy enforcement
 
 Each tool advertises a serializable `ToolPolicy` (`side_effects`, `runtime`,
-`access`, and a `classified` flag) via `Tool::policy()`. `ToolPolicyMiddleware`
-enforces it at both exposure (`before_model` — hide the tool) and execution
-(`before_tool` — reject with `Validation`). Beyond `strict` /
-`deny_side_effects` / `require_classification` / `require_background_safe`, the
-enforcement builders add `require_sandbox(true)` (block a
-`SandboxMode::Required` tool unless the run carries a `Required`-sandbox
-[workspace](#workspace-isolation)), `require_approval([names])` (block
-`approval_required` tools not on the list), and `enforce_result_bytes(true)`
-(truncate + flag results over `runtime.max_result_bytes` in `after_tool`). See
-[middleware.md](../docs/modules/harness/middleware.md#tool-policy-enforcement).
+`access`, `classified`) via `Tool::policy()`. `ToolPolicyMiddleware` enforces
+it both at exposure (`before_model` hides the tool) and at execution
+(`before_tool` rejects with `Validation`).
 
 ## Tool exposure
 
-`ContextualToolSelectionMiddleware` filters model-visible tools per call using a
-predicate that sees a `ToolSelectionContext { run_id, depth, tags,
-requested_model }`, so exposure can vary by recursion depth or run tags. It emits
-`AgentEvent::ToolsFiltered { by, excluded, remaining }` whenever it withholds
-tools. `ContextualToolSelectionMiddleware::inheriting(parent_allow, parent_deny,
-child_allow, child_deny)` composes a child policy against an inherited parent
-one so a sub-agent can only *narrow*: deny is additive (parent ∪ child), allow is
-intersective. See
-[middleware.md](../docs/modules/harness/middleware.md#tool-exposure).
+`ContextualToolSelectionMiddleware` filters model-visible tools per call
+using a predicate over `ToolSelectionContext { run_id, depth, tags,
+requested_model }`, emitting `AgentEvent::ToolsFiltered` whenever it withholds
+tools. `ContextualToolSelectionMiddleware::inheriting(parent_allow,
+parent_deny, child_allow, child_deny)` composes a child policy against an
+inherited parent one so a sub-agent can only narrow (deny is additive, allow
+is intersective).
 
 ## Middleware control
 
 A middleware can steer the loop out-of-band with
-`RunContext::request_control(MiddlewareControl)`: `StopWithFinal(text)` ends the
-run with a final answer, `Interrupt { node, message }` pauses at the next safe
-checkpoint (surfacing `TinyAgentsError::Interrupted`). `request_control` keeps
-the highest-`precedence()` pending request (`Interrupt` > `StopWithFinal`),
-never last-writer-wins, so a pause is never downgraded to a stop. The loop drains
-it via `take_control` and emits `AgentEvent::ControlApplied { control, detail }`
-when it honors one. See
-[context.md](../docs/modules/harness/context.md#middleware-control-outcomes).
+`RunContext::request_control(MiddlewareControl)`: `StopWithFinal(text)` ends
+the run with a final answer, `Interrupt { node, message }` pauses at the next
+safe checkpoint. The highest-precedence pending request wins
+(`Interrupt` > `StopWithFinal`), so a pause is never downgraded to a stop.
 
-## Cost & budget
+## Budget middleware
 
-`BudgetMiddleware` enforces `BudgetLimits` across a run — or a whole recursive
-tree, when a shared `BudgetTracker` is handed to every sub-agent. Alongside the
-token/cost limits it adds `max_cached_input_tokens` (enforced against
-`Usage.cache_read_tokens`) and a **preflight reservation**: `before_model`
-estimates the upcoming call's input tokens and blocks *before dispatch* if it
-would breach the input budget (`BudgetReserved { estimated_input_tokens }` on
-success, `BudgetExceeded { blocked: true }` on block), then `after_model`
-reconciles the estimate against provider-reported usage
-(`BudgetReconciled { estimated_input_tokens, actual_input_tokens }`). The
-existing `BudgetWarning` / `BudgetExceeded { blocked: false }` post-spend signals
-are unchanged. See [cost.md](../docs/modules/harness/cost.md#budget-middleware).
-
-## Stable event ids and delta attribution
-
-Emitted `EventId`s are `{stream_id}-evt-{offset}`. `RunContext` seeds the
-`stream_id` from the run id (`EventSink::with_stream_id`), so ids are stable
-across process restarts and never collide between runs; default sinks
-(`EventSink::new`) get a process-unique prefix instead. Because a sink is shared
-across the recursion tree, `AgentEvent::ModelDelta` now carries `run_id` (next to
-`call_id` and the `MessageDelta`) so a streamed delta can be routed to its
-run/thread lineage regardless of which sink delivered it. See
-[observability.md](../docs/modules/harness/observability.md#stable-event-ids-and-delta-attribution).
+`BudgetMiddleware` enforces `BudgetLimits` across a run, or a whole sub-agent
+tree when a shared `BudgetTracker` is handed to every sub-agent. Beyond
+token/cost limits it adds `max_cached_input_tokens` and a preflight
+reservation: `before_model` estimates the upcoming call's input tokens and
+blocks before dispatch if it would breach budget; `after_model` reconciles
+the estimate against provider-reported usage.
 
 ## See also
 
-- [Graph Runtime](Graph-Runtime.md) — durable typed state graphs and subgraphs.
-- [Providers](Providers.md) — configuring hosted providers behind `openai`.
-- [Examples](Examples.md) — annotated, runnable catalog.
-- [`docs/modules/harness/README.md`](../docs/modules/harness/README.md) — the
-  full module specification.
+- [Graph Runtime](Graph-Runtime) — durable typed state graphs and subgraphs.
+- [Providers](Providers) — configuring hosted providers.
+- [Examples](Examples) — annotated, runnable catalog.

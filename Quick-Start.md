@@ -1,32 +1,59 @@
 # Quick Start
 
-The shortest path from zero to a running TinyAgents graph, plus the crate layout
-you will navigate as you go deeper. TinyAgents is a recursive language-model
-(RLM) harness for Rust — see [Recursion and RLM](Recursion-and-RLM) for what
-that means once you are up and running.
+The shortest path from zero to a running TinyAgents graph, plus the crate
+layout you will navigate as you go deeper.
 
-## Install From crates.io
+## Add the crates
 
-Add the crate to your project. The hosted OpenAI (and OpenAI-compatible)
-provider is compiled in by default and the build stays offline until you make a
-call:
+There is no `tinyagents` facade crate — every crate in the workspace has
+`publish = false`, so none of them are on crates.io. Add the crates you need
+as git or path dependencies. For example, as a git dependency pinned to a
+commit or branch:
 
-```sh
-cargo add tinyagents
+```toml
+[dependencies]
+tinyagents-harness = { git = "https://github.com/tinyhumansai/tinyagents", package = "tinyagents-harness" }
+tinyagents-graph = { git = "https://github.com/tinyhumansai/tinyagents", package = "tinyagents-graph" }
 ```
+
+Or, working inside a checkout of this repository, as a path dependency (this
+is how `tinyagents-integration-tests/Cargo.toml` depends on the other
+workspace crates):
+
+```toml
+[dependencies]
+tinyagents-harness = { path = "../tinyagents-harness" }
+tinyagents-graph = { path = "../tinyagents-graph" }
+```
+
+Add only the crates your project actually uses:
+
+- `tinyagents-harness` — model calls, tools, middleware, streaming.
+- `tinyagents-graph` — the durable state-graph runtime.
+- `tinyagents-language` — the `.rag` blueprint format.
+- `tinyagents-registry` — the named capability catalog.
+- `tinyagents-session` — durable session history.
+
+The OpenAI-compatible provider (`tinyinference::providers::openai::OpenAiModel`,
+a dependency of `tinyagents-harness`) is compiled in by default, and the build
+stays offline unless you actually make a call.
 
 ### Optional features
 
-Two Cargo features gate the heavier optional backends — both off by default, so
-the base build stays small:
+Each crate gates its own optional backends:
 
-- `sqlite` — the embedded `SqliteCheckpointer` durable graph checkpoint backend.
-- `repl` — the embedded Rhai-backed `.ragsh` session runtime.
+- `tinyagents-harness`: `sqlite` (the SQLite-backed response cache), `tools`
+  (the built-in tool implementations), `multimodal` (image/data-URI handling),
+  `tracing`.
+- `tinyagents-graph`: `sqlite` (`SqliteCheckpointer`), `tracing`.
+- `tinyagents-registry` and `tinyagents-session`: `tracing` only.
+- `tinyagents-language`: no optional features.
 
-Enable the ones you need, for example durable SQLite checkpoints:
+Tracing instrumentation compiles to a no-op unless the `tracing` feature is
+enabled on the crate you're using. Enable what you need:
 
-```sh
-cargo add tinyagents --features sqlite
+```toml
+tinyagents-graph = { path = "../tinyagents-graph", features = ["sqlite"] }
 ```
 
 To use a hosted model, export your key (and optionally point at a different
@@ -38,14 +65,12 @@ export OPENAI_MODEL=gpt-4.1-mini          # optional
 export OPENAI_BASE_URL=https://api.openai.com/v1   # optional
 ```
 
-The same adapter powers other providers (Anthropic, Ollama, DeepSeek, Groq,
-xAI, OpenRouter, Together, Mistral, and compatible endpoints) through provider
-specs and helper constructors. See [Providers](Providers).
+The same `OpenAiModel` adapter reaches other providers (Anthropic, Ollama,
+DeepSeek, Groq, xAI, OpenRouter, Together, Mistral, and other
+OpenAI-compatible endpoints) through named constructors. See
+[Providers](Providers).
 
-- crates.io: <https://crates.io/crates/tinyagents>
-- docs.rs: <https://docs.rs/tinyagents>
-
-## Clone, Test, And Run
+## Clone, test, and run
 
 To work against the source or run the bundled examples, clone the canonical
 repository:
@@ -53,16 +78,16 @@ repository:
 ```sh
 git clone https://github.com/tinyhumansai/tinyagents.git
 cd tinyagents
-cargo test
+cargo test --workspace
 ```
 
 Useful local checks (these mirror CI):
 
 ```sh
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo build --all-targets
-cargo test
+cargo clippy --workspace --all-targets -- -D warnings
+cargo build --workspace --all-targets
+cargo test --workspace
 ```
 
 ### Run the local graph example
@@ -70,11 +95,12 @@ cargo test
 The basic graph example needs no provider credentials and runs fully offline:
 
 ```sh
-cargo run --example basic_graph
+cargo run -p tinyagents-integration-tests --example basic_graph
 ```
 
-It threads typed Rust state through a small two-node graph, routes conditionally
-after the `agent` node, and exits when the state no longer needs the tool:
+It threads typed Rust state through a small two-node graph, routes
+conditionally after the `agent` node, and exits when the state no longer needs
+the tool:
 
 ```mermaid
 flowchart TD
@@ -90,44 +116,46 @@ OpenAI-backed examples need `OPENAI_API_KEY`:
 
 ```sh
 export OPENAI_API_KEY=...
-cargo run --example openai_chat
+cargo run -p tinyagents-integration-tests --example openai_chat
 ```
 
 Other offline examples include `complex_graph`, `durable_graph`,
-`agent_loop_tools`, `rag_blueprint`, and `subconscious_loop` (a fully offline
-autonomous closed-loop agent with a subconscious steering layer); hosted
-examples include `openai_tools`, `openai_structured`, `openai_graph_agent`,
-`orchestrator_subagents`, and `openai_self_blueprint`. See [Examples](Examples).
+`resilient_graph`, `agent_loop_tools`, `rag_blueprint`, `goals_and_todos`, and
+`subconscious_loop`; hosted examples include `openai_tools`,
+`openai_structured`, `openai_graph_agent`, `orchestrator_subagents`, and
+`openai_self_blueprint`. See [Examples](Examples).
 
-## Crate Layout: The Five Surfaces
+## Crate layout
 
-TinyAgents is organized around five surfaces. Knowing where each lives makes the
-source easy to navigate:
+TinyAgents is organized as a virtual Cargo workspace with `crates/*` members
+and no facade crate. Knowing where each piece lives makes the source easy to
+navigate:
 
-- `src/harness/` — **Harness**: provider-neutral model calls, typed tools,
+- `crates/tinyagents-harness/` — provider-neutral model calls, typed tools,
   middleware, structured output, streaming, usage/cost, retry/limits, cache,
   memory/embeddings, sub-agents, steering, summarization, and testkit doubles.
-- `src/graph/` — **Graph runtime**: durable typed state graphs with `START`/
-  `END`, nodes, edges, conditional routing, commands, `Send` fanout,
+- `crates/tinyagents-graph/` — durable typed state graphs with `START`/`END`,
+  nodes, edges, conditional routing, commands, `Send` fanout,
   reducers/channels, checkpoints, interrupts, subgraphs, and topology export.
-- `src/registry/` — **Registry**: the named capability catalog (models, tools,
-  agents, graphs, stores, middleware, policy) that `.rag`/`.ragsh` bind by name.
-- `src/language/` — **Expressive language `.rag`**: declarative, side-effect-free
-  blueprints that compile (lexer → parser → compiler) into the same runtime.
-- `src/repl/` — **REPL language `.ragsh`**: imperative, capability-bound
-  interactive orchestration — the RLM/CodeAct loop surface.
+- `crates/tinyagents-registry/` — the named capability catalog (models, tools,
+  agents, graphs, routers, reducers) that `.rag` binds by name.
+- `crates/tinyagents-language/` — the declarative `.rag` blueprint language
+  (lexer → parser → compiler).
+- `crates/tinyagents-session/` — durable SQLite-backed session history and run
+  ledger.
+- `crates/tinyagents-tracing/` — shared, feature-gated tracing macros.
+- `crates/tinyagents-integration-tests/` — cross-crate tests (`tests/`) and
+  runnable examples (`examples/`); not a library dependency.
 
 Supporting paths:
 
-- `examples/` — runnable examples (offline and OpenAI-backed).
 - `docs/spec/` — contributor-facing system specification.
 - `wiki/` — this GitHub wiki source.
 
-## Next Steps
+## Next steps
 
-- [Recursion and RLM](Recursion-and-RLM) — the execution model that makes
-  TinyAgents an RLM harness, with the concrete recursive surfaces and research
-  lineage.
 - [Examples](Examples) — work through the runnable examples, including the
-  self-authoring `.rag` blueprint demos.
-- [Architecture](Architecture) — how the five surfaces compose end to end.
+  `.rag` blueprint demos.
+- [Architecture](Architecture) — how the crates compose end to end.
+- [Harness](Harness) and [Graph Runtime](Graph-Runtime) — the two crates most
+  applications start with.

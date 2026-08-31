@@ -1,13 +1,14 @@
 # Graph Runtime
 
-The **graph runtime** (`src/graph/`) is TinyAgents' durable, typed workflow
-engine — a LangGraph-style superstep executor where nodes read a committed state
-snapshot, return partial updates, and the runtime merges, routes, checkpoints,
-and (when needed) pauses for human input. It is the second of the five surfaces
-in the [Architecture](Architecture.md) and the layer that makes recursion
-*durable*: a graph node can embed another compiled graph, and a model standing
-inside a graph can author one. See [Recursion and RLM](Recursion-and-RLM.md) for
-the full recursive picture.
+The **graph runtime** (crate `tinyagents-graph`, `crates/tinyagents-graph/src/`)
+is TinyAgents' durable, typed workflow engine — a LangGraph-style superstep
+executor where nodes read a committed state snapshot, return partial updates,
+and the runtime merges, routes, checkpoints, and (when needed) pauses for human
+input. It is one of the crates covered in [Architecture](Architecture.md). A
+graph node can embed another compiled graph or a harness agent; these are
+ordinary composition features, described below under
+[Subgraphs](#subgraphs-tinyagents_graphsubgraph) and
+[Sub-agent nodes](#sub-agent-nodes-tinyagents_graphsubagent_node).
 
 The graph runtime owns **structure and durability**. It does not call models or
 tools itself — nodes call into the [Harness](Harness.md) when they need a model,
@@ -24,14 +25,6 @@ A graph is a set of named **nodes** wired by **edges**, executed in
 - `END` (`"__end__"`) — the synthetic terminal; `set_finish(node)` is sugar for
   `add_edge(node, END)`.
 
-```mermaid
-flowchart TD
-    Start((START)) --> A[agent]
-    A -->|needs_tool| T[tool]
-    A -->|done| End((END))
-    T --> A
-```
-
 Each superstep takes the **active node set**, runs every active node against the
 *same committed snapshot*, folds their results through a **reducer** at the step
 boundary, persists a **checkpoint**, then selects the next active set. The loop
@@ -40,7 +33,7 @@ pauses the run, or the **recursion limit** is hit.
 
 ## Building a graph: `GraphBuilder<State, Update>`
 
-`GraphBuilder` (`graph::builder`) is generic over two types:
+`GraphBuilder` (`tinyagents_graph::builder`) is generic over two types:
 
 - `State` — the committed graph state (must be `Clone + Send + Sync + 'static`).
 - `Update` — the partial-update type each node returns, merged into `State` by a
@@ -103,22 +96,21 @@ It receives a **clone** of the committed state and a per-task `NodeContext`:
 - `resume: Option<serde_json::Value>` — `None` on a normal run; set to the
   resume payload when an interrupted node is re-run (see [interrupts](#interrupts-and-resume)).
 - `fork: Option<ForkId>` — the branch identity (`ForkId { branch_index, node }`)
-  when this node runs as one fork of a concurrent superstep (`None` in
-  sequential mode or single-node steps).
+  when this node runs as one fork of a concurrent superstep, `None` otherwise.
 - `send_arg: Option<serde_json::Value>` — the per-invocation payload when this
-  activation was scheduled by a `Send` packet or seeded through a `GraphInput`;
+  activation was scheduled by a `Send` packet or seeded through a `GraphInput`,
   how map-reduce / fan-out branches receive data that differs from shared state.
-- `root_run_id`, `recursion_frames`, and `child_runs` — recursion-tree context:
-  the shared root run id, the live `RecursionFrame` stack a subgraph node seeds
-  its child with, and a `ChildRunSink` a subgraph node reports its spawned
-  `ChildRun` back through (see [recursion](#recursion-policy-and-the-run-tree)).
+- `root_run_id`, `recursion_frames`, and `child_runs` — nested-run context: the
+  shared root run id, the live `RecursionFrame` stack a subgraph node seeds its
+  child with, and a `ChildRunSink` a subgraph node reports its spawned
+  `ChildRun` back through (see [nesting limits](#nesting-limits-and-the-run-tree-tinyagents_graphrecursion)).
 
 Nodes never mutate shared state directly; they return a `NodeResult`, and the
 runtime owns all state changes through the reducer.
 
 ## Node results: updates, commands, interrupts
 
-`NodeResult<Update>` (`graph::command`) is one of three outcomes:
+`NodeResult<Update>` (`tinyagents_graph::command`) is one of three outcomes:
 
 - `NodeResult::Update(update)` — a partial update merged through the reducer.
 - `NodeResult::Command(Command)` — combine an optional `update` with explicit
@@ -138,35 +130,29 @@ pub struct Command<Update> {
 Each `goto` entry is a `RouteTarget`: either `RouteTarget::Node(id)` (activate
 the node against shared state) or `RouteTarget::Send(Send { node, arg })`, which
 schedules the node with a custom per-invocation argument delivered as
-`NodeContext::send_arg`. `goto` is the mechanism for **dynamic routing** and for
-**`Send`-style fan-out**: returning multiple targets — each carrying its own
-`arg` — schedules them all in the next superstep, the map step of a map-reduce.
-Pair `goto` with `mark_command_routing(node)` so the compiler knows the node
-owns its own routing.
+`NodeContext::send_arg`. `goto` is the mechanism for dynamic routing and for
+`Send`-style fan-out: returning multiple targets, each carrying its own `arg`,
+schedules them all in the next superstep — the map step of a map-reduce. Pair
+`goto` with `mark_command_routing(node)` so the compiler knows the node owns
+its own routing.
 
 ## Routing precedence
 
-At each step boundary the executor resolves the next targets for every completed
-node in this order (`route` in `graph::compiled`):
-
-1. **Command `goto`** — explicit targets win.
-2. **Static edge** — the single `add_edge` target.
-3. **Conditional edge** — the router closure returns a label, resolved against
-   the route table; an unknown label is `TinyAgentsError::MissingRoute`.
-4. **Sink** — no routing configured: that branch ends.
-
-Targets equal to `END` are dropped from the next active set; when the set
-empties the run completes.
+At each step boundary the executor resolves the next targets for every
+completed node in this order (`route` in `tinyagents_graph::compiled`): an explicit
+Command `goto` wins; otherwise a static `add_edge` target; otherwise a
+conditional edge's router closure resolved against its route table (an
+unknown label is `TinyAgentsError::MissingRoute`); otherwise the branch is a
+sink and ends. Targets equal to `END` are dropped from the next active set;
+when the set empties the run completes.
 
 ## Typed state, reducers, and channels
 
-Reducers (`graph::reducer`) decide how writes merge at the step boundary. Two
-traits exist:
-
-- `StateReducer<State, Update>` — merges a partial `Update` into the whole
-  `State`. This is the contract the executor uses.
-- `Reducer<T>` — merges two values of the same channel type (channel-style
-  state, one merge policy per key).
+Reducers (`tinyagents_graph::reducer`) decide how writes merge at the step boundary. Two
+traits exist: `StateReducer<State, Update>` merges a partial `Update` into the
+whole `State` (the contract the executor uses), and `Reducer<T>` merges two
+values of the same channel type (one merge policy per key, for channel-style
+state).
 
 Built-in markers: `OverwriteStateReducer` / `OverwriteReducer` (last write
 wins), `AppendReducer` (concatenate vectors), `SetUnionReducer` (union, dedup,
@@ -176,7 +162,7 @@ folds branch updates **in deterministic active-set index order**, a reducer is
 also the *fan-in / join* for parallel supersteps — the merged state is
 reproducible regardless of which branch finishes first.
 
-### Channel-per-field state (`graph::channel`)
+### Channel-per-field state (`tinyagents_graph::channel`)
 
 The `channel` module is an **additive** alternative to the monolithic `State` +
 `StateReducer` path: state is split into independently-named *channels*, each
@@ -194,7 +180,7 @@ Built-in channels: `LastValue` (overwrite), `Topic` (append array), `Delta`
 `ChannelUpdate` (a batch of `(channel_name, value)` writes), folded at the
 boundary like any reducer.
 
-## The superstep executor (`graph::compiled`)
+## The superstep executor (`tinyagents_graph::compiled`)
 
 `compile()` produces a `CompiledGraph<State, Update>` — immutable, cheap to
 clone (heavy fields are `Arc`-shared), and safe to run concurrently. Three entry
@@ -253,41 +239,37 @@ than one active node runs every branch concurrently via
 a distinct `ForkId { branch_index, node }`. All branches are driven to completion
 *before* the boundary; results are then folded in active-set index order, so:
 
-- the reducer resolves conflicting writes deterministically (lower index first);
-- the lowest-index branch that errors or interrupts is the step's terminal
-  outcome — an error persists a resumable failure checkpoint then aborts, an
-  interrupt persists a checkpoint whose pending nodes are that branch and every
-  later active node;
-- because branches never share mutable state, concurrency is data-race free.
+the reducer resolves conflicting writes deterministically (lower index first);
+the lowest-index branch that errors or interrupts is the step's terminal
+outcome (an error persists a resumable failure checkpoint then aborts, an
+interrupt persists a checkpoint whose pending nodes are that branch and every
+later active node); and because branches never share mutable state,
+concurrency is data-race free.
 
-`graph::parallel::map_reduce` is a standalone "run N items concurrently and
+`tinyagents_tinyagents_graph::parallel::map_reduce` is a standalone "run N items concurrently and
 reduce" helper (independent of the executor) returning a `ParallelOutcome<T>` in
 input order with a `FailurePolicy`, plus `ParallelOptions` controls
 `with_item_timeout` / `with_total_timeout` (`TinyAgentsError::Timeout`) /
 `with_cancellation` (`TinyAgentsError::Cancelled`) — now `Clone`, not `Copy`. See
-[Parallel agents and context forking](../docs/modules/graph/parallel-agents-forking.md#map-reduce).
+[Parallel agents and context forking](https://github.com/tinyhumansai/tinyagents/blob/main/docs/modules/graph/parallel-agents-forking.md#map-reduce).
 
 ### Network resilience and resumable failures
 
 Two opt-in mechanisms keep a run alive through transient failure and restartable
-after a hard one:
+after a hard one. `with_node_retry(RetryPolicy)` re-runs a node whose handler
+returns a retryable (`Model`/`Tool`) error from its start, up to the policy
+cap, emitting `GraphEvent::NodeRetryScheduled` and sleeping the opt-in
+`RetryPolicy::with_backoff_sleep` backoff. When a handler fails past the retry
+budget (or non-retryably) on a checkpointed thread, the executor folds
+completed-branch progress into state and persists a resumable
+failure-boundary checkpoint (failed node scheduled to re-run, error in
+metadata), reports `Failed`, and returns the error. `retry(thread)` restarts
+it, or edit state with `update_state` first to continue on corrected input.
 
-- `with_node_retry(RetryPolicy)` re-runs a node whose handler returns a
-  retryable (`Model`/`Tool`) error from its start, up to the policy cap, emitting
-  `GraphEvent::NodeRetryScheduled` and sleeping the opt-in
-  `RetryPolicy::with_backoff_sleep` backoff — a network blip is absorbed
-  transparently.
-- When a handler fails past the retry budget (or non-retryably) on a checkpointed
-  thread, the executor folds completed-branch progress into state and persists a
-  **resumable failure-boundary checkpoint** (failed node scheduled to re-run,
-  error in metadata), reports `Failed`, and returns the error. `retry(thread)`
-  restarts it; or edit state with `update_state` first to **continue on user
-  feedback**.
-
-See [fault tolerance](../docs/modules/graph/fault-tolerance.md) and the
+See [fault tolerance](https://github.com/tinyhumansai/tinyagents/blob/main/docs/modules/graph/fault-tolerance.md) and the
 `resilient_graph` example.
 
-## Run status snapshots (`graph::status`)
+## Run status snapshots (`tinyagents_graph::status`)
 
 `GraphRunStatus` is a compact, observable summary at an execution boundary — not
 a checkpoint. It answers "is this run active?", "which node is executing?",
@@ -295,7 +277,7 @@ a checkpoint. It answers "is this run active?", "which node is executing?",
 recursion it carries `root_run_id`, `parent_run_id`, and `checkpoint_namespace`,
 so nested subgraph/sub-agent runs roll up into a single observable run tree.
 
-## Checkpoints, durability, and time travel (`graph::checkpoint`)
+## Checkpoints, durability, and time travel (`tinyagents_graph::checkpoint`)
 
 Checkpoints are graph-runtime persistence, separate from harness memory. They are
 written **at superstep boundaries only — never mid-node** — because re-running a
@@ -313,11 +295,10 @@ addressable unit (checkpoint + its `CheckpointConfig` + the parent config +
 pending writes) backends compose from `get` + `list` via `get_tuple`.
 
 The `Checkpointer<State>` trait (`put` / `get` / `list`, plus the derived
-`get_tuple`) abstracts storage. Three backends ship:
-
-- `InMemoryCheckpointer` — for tests and single-process runs.
-- `FileCheckpointer` — JSON records on disk.
-- `SqliteCheckpointer` — durable SQLite storage, behind the `sqlite` feature.
+`get_tuple`) abstracts storage. Three backends ship: `InMemoryCheckpointer`
+(tests and single-process runs), `FileCheckpointer` (JSON records on disk),
+and `SqliteCheckpointer` (durable SQLite storage, behind the `sqlite`
+feature).
 
 Attach one with `with_checkpointer(...)`. `with_durability(DurabilityMode)` tunes
 *when* boundaries persist: `Sync` (default — durable before the next step runs),
@@ -342,11 +323,11 @@ executor loads the latest checkpoint, re-runs the pending nodes with
 `NodeContext::resume` set to your value, and proceeds. Resume without a
 checkpointer, or with no pending nodes, returns `TinyAgentsError::Resume`.
 
-## Subgraphs: graph-level recursion (`graph::subgraph`)
+## Subgraphs (`tinyagents_graph::subgraph`)
 
-A `CompiledGraph` can be embedded as a node in a parent graph — this is the
-**graph-level recursion mechanism**, the structural counterpart to the harness'
-sub-agents. Two adapters wrap a child graph into a node handler:
+A `CompiledGraph` can be embedded as a node in a parent graph — a whole
+compiled workflow appears as a single step inside another one. Two adapters
+wrap a child graph into a node handler:
 
 - `shared_subgraph_node(child)` — parent and child share the same
   `State`/`Update` channel. The child runs over the parent's state; its final
@@ -357,11 +338,10 @@ sub-agents. Two adapters wrap a child graph into a node handler:
 
 Both adapters append the embedding node id to the child's checkpoint
 **namespace**, so parent and child checkpoint ids never collide — nested runs
-stay independently inspectable. Combined with `with_recursion_limit`, subgraphs
-let a graph run a graph (and, transitively, a model author a graph that runs
-inside the graph it is executing in). See [Recursion and RLM](Recursion-and-RLM.md).
+stay independently inspectable. `with_recursion_limit` bounds how deep this
+nesting is allowed to go.
 
-## Sub-agent nodes (`graph::subagent_node`)
+## Sub-agent nodes (`tinyagents_graph::subagent_node`)
 
 Where a subgraph embeds a *graph*, a `SubAgentNode` embeds a **harness agent** as
 a graph node. `subagent_node(node, registry)` lowers a `SubAgentNode<State,
@@ -374,14 +354,14 @@ and folds the `SubAgentOutput` (final `text`, parsed `structured`, child
 `HarnessSubAgent` is the canonical implementor adapting a harness `SubAgent`.
 
 A `SubAgentPolicy` wraps each call with an optional `timeout`, a `RetryPolicy`,
-and a `SubAgentBudget` (`max_model_calls` / `max_tool_calls`, checked *after* the
-child returns — over-budget fails with `TinyAgentsError::LimitExceeded`). The
-child run's events fan onto the parent observer, and its usage rolls up onto the
-parent `GraphExecution` as a `ChildRun`.
+and a `SubAgentBudget` (`max_model_calls` / `max_tool_calls`, checked after the
+child returns). The child run's events fan onto the parent observer, and its
+usage rolls up onto the parent `GraphExecution` as a `ChildRun`.
 
-## Recursion policy and the run tree (`graph::recursion`)
+## Nesting limits and the run tree (`tinyagents_graph::recursion`)
 
-A `RecursionPolicy` bounds recursive execution with three independent caps:
+Subgraphs and sub-agent nodes can nest arbitrarily deep, so the runtime bounds
+that nesting explicitly. A `RecursionPolicy` sets three independent caps:
 `max_depth` (run-tree depth; over-depth fails `SubAgentDepth`),
 `max_visits_per_node` (optional per-node activation cap; `NodeVisitLimit`), and
 `max_total_steps` (supersteps per run; `RecursionLimit`). Defaults are 25 / none
@@ -392,9 +372,9 @@ sub-agent), pushed on call and popped on return, and is serialized into
 checkpoint metadata so a UI can render nested runs. The run-id counterpart read
 *after* a run is a `RunTree` (this run's id, root, parent, and child runs);
 `ChildRun`s are reported through a `ChildRunSink` and accumulated onto the
-execution. See [Recursion and RLM](Recursion-and-RLM.md).
+execution.
 
-## Orchestration tools (`graph::orchestration`)
+## Orchestration tools (`tinyagents_graph::orchestration`)
 
 The orchestration module exposes child-work supervision as ordinary harness
 `Tool` implementations a model can call. An `OrchestrationTool` over a `TaskStore`
@@ -409,66 +389,53 @@ model-visible name: `orchestrate_spawn`, `orchestrate_await`,
 `orchestrate_cancel`, `orchestrate_kill`, `orchestrate_status`,
 `orchestrate_list`, `orchestrate_timeout`, `orchestrate_race`,
 `orchestrate_yield` (a durable interrupt), and `orchestrate_steer`. Build a
-`OrchestrationTaskSpec`/`OrchestrationTaskRecord` model, filter with
-`OrchestrationTaskFilter`, and register the whole set onto a registry with
-`register_orchestration_tools` (or build them with `orchestration_tools` /
-inspect schemas via `orchestration_tool_schema(s)`).
+`OrchestrationTaskSpec`/`OrchestrationTaskRecord` model and register the whole
+set onto a registry with `register_orchestration_tools` (or build them with
+`orchestration_tools` / inspect schemas via `orchestration_tool_schema(s)`).
+`orchestrate_list` filters through `OrchestrationTaskFilter`: the run-tree
+fields (`parent_run_id`, `root_run_id`, `thread_id`, `node_id`, `status`), a
+`kind` label (`"graph"`, `"sub_agent"`, `"tool"`, `"external_process"`), and an
+inclusive `created_after_ms` / `created_before_ms` window in Unix-epoch
+milliseconds (builders: `with_kind`, `created_between`).
 
-`orchestrate_list` filters through `OrchestrationTaskFilter`. Beyond the run-tree
-fields (`parent_run_id`, `root_run_id`, `thread_id`, `node_id`, `status`) it
-accepts `kind` (a task-kind label — `"graph"`, `"sub_agent"`, `"tool"`,
-`"external_process"`) and an inclusive `created_after_ms` / `created_before_ms`
-window in Unix-epoch **milliseconds** (builders: `with_kind`, `created_between`).
-
-## Per-thread goals and task boards (`graph::goals`, `graph::todos`)
+## Per-thread goals and task boards (`tinyagents_graph::goals`, `tinyagents_graph::todos`)
 
 Two per-thread productivity primitives ride on the graph runtime and persist on
-the [Harness](Harness.md) `Store`: a durable **goal** (one objective per thread)
-and a kanban **task board** (a list of cards per thread). A `ThreadGoal` is a
-completion contract a model creates, works across turns, and marks `Complete`; a
-`TaskBoard` holds the concrete work items with a single-`in_progress` invariant.
-Both are exposed as harness tools (`goal_get`/`goal_set`/`goal_complete` and a
-`todo` multiplexer), bound to the thread id from the tool context.
+the [Harness](Harness.md) `Store`: a durable **goal** (`ThreadGoal`, one
+objective per thread) and a kanban **task board** (`TaskBoard`, a list of cards
+per thread with a single-`in_progress` invariant). Both are exposed as harness
+tools, and a `goal_gate_node` wires a bounded, self-driving continuation loop
+directly into a graph. See **[Goals and Todos](Goals-and-Todos.md)** for the
+full treatment.
 
-The notable piece is **graph-native continuation**: instead of an out-of-band
-heartbeat, a `goal_gate_node` forms a self-driving bounded loop — wired
-`work_node → gate` with the gate a command node routing `[work_node, END]`, it
-folds each iteration's usage and loops while the goal is Active and under budget,
-with `recursion_limit` as the hard backstop. A `run_continuation_tick` driver
-covers callers that already have a scheduler.
-
-See **[Goals and Todos](Goals-and-Todos.md)** for the full treatment: data
-models, persistence, the tool surface, all three continuation primitives, and a
-runnable example.
-
-## Streaming and events (`graph::stream`)
+## Streaming and events (`tinyagents_graph::stream`)
 
 Attach a `GraphEventSink` with `with_event_sink(...)` to observe execution. The
-executor emits low-level `GraphEvent`s: `StepStarted` / `StepCompleted`,
+executor emits low-level `GraphEvent`s (`StepStarted` / `StepCompleted`,
 `TaskScheduled`, `NodeStarted` / `NodeCompleted` / `NodeFailed`, `StateUpdated`,
-`RouteSelected`, `CheckpointSaved`, and `InterruptEmitted`. `NoopSink` discards
+`RouteSelected`, `CheckpointSaved`, `InterruptEmitted`). `NoopSink` discards
 them; `CollectingSink` buffers them for assertions in tests.
 
-`StreamMode` mirrors LangGraph's high-level projections — `Values`, `Updates`,
-`Messages`, `Debug`, `Interrupts`, `Custom` — as a selection enum over the same
+`StreamMode` mirrors LangGraph's high-level projections (`Values`, `Updates`,
+`Messages`, `Debug`, `Interrupts`, `Custom`) as a selection enum over the same
 event stream.
 
-### Durable observability (`graph::observability`)
+### Durable observability (`tinyagents_graph::observability`)
 
 Where `GraphEvent`s are transient in-process signals, the observability layer
-adds **durability**. A `GraphObservation` is an envelope that wraps an event with
-everything needed to correlate it across a recursive run tree — `run_id`,
-`parent_run_id` / `root_run_id`, `graph_id`, `checkpoint_id`, `namespace`,
-`step`, a monotonic `offset`, and a wall-clock `ts_ms`. Attach a
-`JournalGraphSink` (wrapping events into observations on a `GraphEventJournal` —
-`InMemoryGraphEventJournal` or the `AppendStore`-backed `StoreGraphEventJournal`)
-to record them, and a `GraphStatusStore` (`InMemoryGraphStatusStore`) via
-`with_status_store(...)` so the executor writes a compact `GraphRunStatus` at
-every lifecycle boundary for polling observers. `GraphLatencyMetrics`,
-`GraphStepLatency`, and `GraphNodeLatency` derive per-step and per-node timings
-by correlating `started` / `completed` / `failed` observations.
+adds durability. A `GraphObservation` wraps an event with everything needed to
+correlate it across a nested run tree — `run_id`, `parent_run_id` /
+`root_run_id`, `graph_id`, `checkpoint_id`, `namespace`, `step`, a monotonic
+`offset`, and a wall-clock `ts_ms`. Attach a `JournalGraphSink` (wrapping
+events into observations on a `GraphEventJournal` — `InMemoryGraphEventJournal`
+or the `AppendStore`-backed `StoreGraphEventJournal`) to record them, and a
+`GraphStatusStore` (`InMemoryGraphStatusStore`) via `with_status_store(...)` so
+the executor writes a compact `GraphRunStatus` at every lifecycle boundary.
+`GraphLatencyMetrics`, `GraphStepLatency`, and `GraphNodeLatency` derive
+per-step and per-node timings by correlating `started` / `completed` /
+`failed` observations.
 
-## Topology export and visualization (`graph::export`)
+## Topology export and visualization (`tinyagents_graph::export`)
 
 A `GraphTopology` is a serializable, behavior-free description of a graph's
 structure: `graph_id`, optional `name`, `entry`, `recursion_limit`, `parallel`,
@@ -486,16 +453,13 @@ are non-fatal observations (unreachable / dead-end nodes). A compiled graph's
 report is already clean; a builder-stage topology may surface in-progress issues.
 
 Extract one with `CompiledGraph::topology()` or `GraphBuilder::topology()`, or
-from a `.rag` `Blueprint` via `blueprint_to_topology`. Render it with:
+from a `.rag` `Blueprint` via `blueprint_to_topology`. Render it with
+`to_json` / `from_json` (round-trippable JSON for snapshots and tooling),
+`to_mermaid` (a Mermaid diagram for docs and UIs), or `blueprint_to_json` /
+`blueprint_to_mermaid` straight from a blueprint. This makes a graph — whether
+hand-written or built from a `.rag` file — inspectable before it runs.
 
-- `to_json` / `from_json` — round-trippable JSON for snapshots and tooling.
-- `to_mermaid` — a Mermaid diagram for docs and UIs.
-- `blueprint_to_json` / `blueprint_to_mermaid` — straight from a blueprint.
-
-This makes a graph — whether hand-written or agent-authored — inspectable before
-it ever runs.
-
-## Testkit (`graph::testkit`)
+## Testkit (`tinyagents_graph::testkit`)
 
 The testkit lets you exercise a graph **without a live model**. Deterministic
 node doubles — `noop_node`, `scripted_update_node`, `scripted_route_node`,
@@ -505,21 +469,12 @@ fluent `assert_graph(...)` builder returns `GraphAssertions` over a `GraphRun`;
 `run_recorded` plus `GraphEventRecorder` / `StreamCollector` capture the event
 stream for ordering and content assertions.
 
-`graph::testkit::conformance` adds reusable **storage contracts** certifying
+`tinyagents_tinyagents_graph::testkit::conformance` adds reusable storage contracts certifying
 durable backends interchangeable: `checkpointer_contract` / `taskstore_contract`
-(single-threaded), the `*_concurrent_contract(Arc<_>)` pair (shared-store writes
-each land once), and `taskstore_replay_contract(reopen)` (state survives
-re-opening — file/JSONL/SQLite, not in-memory).
+(single-threaded), the `*_concurrent_contract(Arc<_>)` pair, and
+`taskstore_replay_contract(reopen)` (state survives re-opening).
 
 ## The harness boundary
-
-```mermaid
-flowchart LR
-    GraphNode[Graph Node] --> Harness[AgentHarness]
-    Harness --> Model[ChatModel]
-    Harness --> Tool[ToolRegistry]
-    Harness --> Events[EventSink]
-```
 
 A node may call an `AgentHarness`, but the graph does not know or care whether
 the harness uses OpenAI, Anthropic, Ollama, a mock model, a tool loop, or a
@@ -531,16 +486,14 @@ topology stay explicit and inspectable.
 Reach for the graph runtime when a workflow needs explicit state transitions,
 branch routing, guarded loops, checkpointing/resume, inspectable topology,
 deterministic tests around model calls, sub-agent orchestration, or human review
-points. For a single model call, use the [Harness](Harness.md) directly. Both
-`.rag` and `.ragsh` (see [Recursion and RLM](Recursion-and-RLM.md)) lower into
-exactly these graph types — a model can build the same workflow you can.
+points. For a single model call, use the [Harness](Harness.md) directly. A
+`.rag` blueprint (see [Expressive Language](Expressive-Language-RAG.md)) lowers
+into these same graph types.
 
 ## See also
 
-- [Architecture](Architecture.md) — the five surfaces and how they compose.
-- [Registry](Registry.md) — names that `.rag`/`.ragsh` bind, including graphs.
-- [Recursion and RLM](Recursion-and-RLM.md) — subgraphs, sub-agents, and
-  self-authoring as one recursive model.
-- [Goals and Todos](Goals-and-Todos.md) — per-thread goal + task-board
-  primitives and graph-native continuation.
+- [Architecture](Architecture.md) — the crates and how they compose.
+- [Registry](Registry.md) — names that `.rag` binds, including graphs.
+- [Harness](Harness.md) — sub-agents as tools, the counterpart to sub-agent nodes.
+- [Goals and Todos](Goals-and-Todos.md) — per-thread goal + task-board primitives.
 - Module spec: `docs/modules/graph/README.md` and its sub-pages.

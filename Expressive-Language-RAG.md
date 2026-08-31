@@ -1,24 +1,27 @@
 # Expressive Language (`.rag`)
 
-The expressive language is TinyAgents' **declarative blueprint format**. A `.rag`
-file describes an agent graph — its start node, state channels, nodes, and
-routing — as compact, side-effect-free source text. It compiles into the **same**
-[`graph`](Graph-Runtime) and [`harness`](Harness) structures as hand-written
-Rust: the runtime never knows whether a graph came from a Rust builder or from a
+The expressive language is the crate's **declarative blueprint format**,
+implemented by the `tinyagents-language` crate. A `.rag` file describes an
+agent graph — its start node, state channels, nodes, and routing — as compact,
+side-effect-free source text. It compiles into the **same**
+[`graph`](Graph-Runtime) and [`harness`](Harness) types as hand-written Rust:
+the runtime never knows whether a graph came from a Rust builder or from a
 `.rag` source string.
 
-Crucially, `.rag` source can only **reference capabilities by name** — models,
-tools, subgraphs, routers, reducers — that Rust has already registered and
-allowed. It can never define behaviour or embed host code. That property is what
-makes `.rag` the **safe boundary for agent-authored plans**: a language model can
-emit a blueprint, and the same compiler + registry gate that validates a
-human-written file validates the model's output before anything runs. See
-[Recursion and RLM](Recursion-and-RLM) for where self-authoring fits in the
-recursive picture.
+`.rag` source can only **reference capabilities by name** — models, tools,
+subgraphs, routers, reducers, agents — that Rust has already registered and
+allowed. It can never define behaviour or embed host code. That makes `.rag`
+useful as a validation boundary for a plan that did not come from a trusted
+Rust author: whether the source was hand-written or produced by a model, the
+same compiler and registry gate checks every reference before anything runs.
 
-Source lives in [`src/language/`](https://github.com/tinyhumansai/tinyagents/tree/main/src/language);
+Source lives in
+[`crates/tinyagents-language/`](https://github.com/tinyhumansai/tinyagents/tree/main/crates/tinyagents-language);
 the module spec is
 [`docs/modules/expressive-language/README.md`](https://github.com/tinyhumansai/tinyagents/blob/main/docs/modules/expressive-language/README.md).
+The crate has no feature flags — it depends on `serde`, `serde_json`, and
+`tinyagents-harness` (with `default-features = false`) and is `publish =
+false`, like every crate in the workspace.
 
 ## The pipeline
 
@@ -32,10 +35,10 @@ source  -->  lexer  -->  tokens  -->  parser  -->  AST  -->  compiler  -->  Blue
 
 | Phase    | Module                       | Input        | Output            | Validates                                  |
 |----------|------------------------------|--------------|-------------------|--------------------------------------------|
-| Lex      | `language::lexer::tokenize`  | `&str`       | `Vec<SpannedToken>` | tokens, strings, numbers, `//` comments  |
-| Parse    | `language::parser::parse`    | tokens       | `Program` (AST)   | structure: well-formed blocks, expected tokens |
-| Compile  | `language::compiler::compile`| `Program`    | `Vec<Blueprint>`  | semantics: duplicate names, start/targets, routing |
-| Bind     | `language::resolver::Resolver` / `language::compiler::CapabilityResolver` | `Program`/`Blueprint` + registry | diagnostics / `()` | capability references against the registry |
+| Lex      | `tinyagents_language::lexer::tokenize`  | `&str`       | `Vec<SpannedToken>` | tokens, strings, numbers, `//` comments  |
+| Parse    | `tinyagents_language::parser::parse`    | tokens       | `Program` (AST)   | structure: well-formed blocks, expected tokens |
+| Compile  | `tinyagents_language::compiler::compile`| `Program`    | `Vec<Blueprint>`  | semantics: duplicate names, start/targets, routing |
+| Bind     | `tinyagents_language::resolver::Resolver` / `tinyagents_language::compiler::CapabilityResolver` | `Program`/`Blueprint` + registry | diagnostics / `()` | capability references against the registry |
 
 The compiler then offers a final, optional phase — `build_graph` — that
 materialises a `Blueprint` into a runnable `CompiledGraph` using a Rust-supplied
@@ -91,7 +94,7 @@ A compiled `Blueprint` is inert until its references are checked against what
 Rust has registered. This is the safety boundary, and there are three entry
 points covering two underlying gates.
 
-The **blueprint gate** (`language::compiler`) works on a compiled span-less
+The **blueprint gate** (`tinyagents_language::compiler`) works on a compiled span-less
 `Blueprint`:
 
 - **Minimal / manual** — `bind_capabilities(&blueprint, &resolver)` checks only
@@ -106,7 +109,7 @@ The **blueprint gate** (`language::compiler`) works on a compiled span-less
   `CapabilityResolver::bind_blueprint`. This additionally validates node `kind`s,
   subgraph/router references, and channel reducers.
 
-The **source gate** (`language::resolver::Resolver`) is the richer,
+The **source gate** (`tinyagents_language::resolver::Resolver`) is the richer,
 span-aware path and the recommended one. Built with `Resolver::from_registry`
 (or `Resolver::from_capabilities`), it resolves a parsed `Program` *before*
 compilation and additionally validates `subagent` node `agent` references against
@@ -288,20 +291,21 @@ graph support_agent {
 ```
 
 Compiling and binding it from Rust (see the runnable
-[`examples/rag_blueprint.rs`](https://github.com/tinyhumansai/tinyagents/blob/main/examples/rag_blueprint.rs)):
+[`rag_blueprint.rs`](https://github.com/tinyhumansai/tinyagents/blob/main/crates/tinyagents-integration-tests/examples/rag_blueprint.rs)):
 
-```text
-use tinyagents::language::parser::parse_str;
-use tinyagents::language::compiler::{compile, bind_capabilities, CapabilityResolver};
+```rust
+use tinyagents_language::parser::parse_str;
+use tinyagents_language::compiler::compile;
+use tinyagents_language::capability_resolver::{CapabilityResolver, bind_capabilities};
 
 let program   = parse_str(SUPPORT_AGENT)?;        // lex + parse
 let blueprint = compile(&program)?.remove(0);     // semantic compile
 
-let allow = CapabilityResolver::from_lists(
-    ["default".to_string()],                       // allowed models
-    ["lookup_user".to_string(), "create_ticket".to_string()], // allowed tools
-);
-bind_capabilities(&blueprint, &allow)?;            // registry gate
+let resolver = CapabilityResolver::new()
+    .allow_model("default")
+    .allow_tool("lookup_user")
+    .allow_tool("create_ticket");
+bind_capabilities(&blueprint, &resolver)?;         // registry gate
 ```
 
 The compiled blueprint reports:
@@ -318,37 +322,36 @@ tool executor when there is a tool call, and back, until it routes `final` to
 
 Run it:
 
-```text
-cargo run --example rag_blueprint
+```sh
+cargo run -p tinyagents-integration-tests --example rag_blueprint
 ```
 
-## Self-authoring: a model emits, compiles, and runs `.rag`
+## A model-authored blueprint
 
-The deepest recursion in TinyAgents is a model **writing the workflow it runs
-inside**. Because `.rag` is declarative and registry-bound, a model's output
-passes through the *exact same* `parse -> compile -> bind -> build_graph` path as
-a human-authored file — with the capability allowlist as the safety boundary.
-The model never executes code; it only produces source that a Rust-side
-`NodeFactory` materialises.
+Because `.rag` is declarative and registry-bound, source produced by a model
+passes through the same `parse -> compile -> bind -> build_graph` path as a
+human-authored file, with the capability allowlist as the check. The model
+never executes code; it only produces source that a Rust-side `NodeFactory`
+materialises.
 
-[`examples/openai_self_blueprint.rs`](https://github.com/tinyhumansai/tinyagents/blob/main/examples/openai_self_blueprint.rs)
-demonstrates the full loop:
+[`openai_self_blueprint.rs`](https://github.com/tinyhumansai/tinyagents/blob/main/crates/tinyagents-integration-tests/examples/openai_self_blueprint.rs)
+demonstrates this:
 
-1. Ask the model (OpenAI) to output **only** `.rag`
-   source, handing it the grammar plus a worked example in the system prompt.
+1. Ask a model (OpenAI) to output **only** `.rag` source, handing it the
+   grammar plus a worked example in the system prompt.
 2. Strip any ``` fences and feed the text to `parse_str` → `compile`.
 3. Bind the blueprint against a `CapabilityResolver` allowlist — only
    allowlisted models/tools pass; anything else is rejected.
 4. `build_graph` with a trivial `NodeFactory`, then run to `END`.
 
 If the model's output fails to parse, compile, or bind, the diagnostic and the
-offending source are surfaced — never executed. This is precisely why generated
-topology must flow through the compiler and policy checks instead of being
-installed directly: producing a graph never grants new capabilities.
+offending source are surfaced instead of run.
 
-```text
-cargo run --example openai_self_blueprint
+```sh
+cargo run -p tinyagents-integration-tests --example openai_self_blueprint
 ```
+
+This example requires `OPENAI_API_KEY`.
 
 ## Provenance
 
@@ -384,7 +387,7 @@ equivalence, and its `Display` renders a `+`/`-`/`~` summary.
 ## Diagnostics
 
 Lexer, parser, and resolver errors are built from structured [`Diagnostic`]s
-(`language::diagnostic`). A `Diagnostic` carries a [`Severity`]
+(`tinyagents_language::diagnostic`). A `Diagnostic` carries a [`Severity`]
 (`Error`/`Warning`/`Note`), a headline, a primary [`Span`], optional secondary
 [`Label`]s, an optional stable `code`, and optional `help`. Rendered against a
 [`SourceFile`] (or a [`SourceMap`] of many), it produces a caret-underlined
@@ -395,20 +398,19 @@ errors and the resolver's coded diagnostics.
 
 ## Testing helpers
 
-`language::testkit` offers deterministic helpers for asserting on compiled
+`tinyagents_language::testkit` offers deterministic helpers for asserting on compiled
 output: `try_compile` / `compile_all` / `blueprint` (compile source to a single
 blueprint), `blueprint_with_provenance`, `node`, and the assertions
 `assert_kind`, `assert_next`, `assert_terminal`, and `assert_route`.
 
 ## Where `.rag` fits
 
-- `.rag` defines graph **topology and bindings** declaratively.
-- [`.ragsh`](REPL-Language-RAGSH) is the **imperative** counterpart: it inspects,
-  scripts, and recursively orchestrates harness/graph runs, and it can draft,
-  validate, compile, and (under policy) register `.rag` blueprints through this
-  same compiler.
-- Both lower into the same [graph](Graph-Runtime) + [harness](Harness) runtime as
-  hand-written Rust.
+`.rag` defines graph **topology and bindings** declaratively, and lowers into
+the same [graph](Graph-Runtime) + [harness](Harness) runtime as hand-written
+Rust. A node kind of `repl_agent` exists in the grammar as a binding point for
+a host-provided scripted node (see the `script` node field above); TinyAgents
+does not itself ship a scripting language or interpreter for that node kind —
+a host supplies one by name through the registry.
 
 ## Errors
 
@@ -427,5 +429,4 @@ other reference into `Capability`.
 
 - [Graph Runtime](Graph-Runtime) — the durable runtime blueprints lower into.
 - [Registry](Registry) — the capability catalog `.rag` binds against by name.
-- [REPL Language (.ragsh)](REPL-Language-RAGSH) — the imperative RLM/CodeAct surface.
-- [Recursion and RLM](Recursion-and-RLM) — self-authoring and the recursive model.
+- [Harness](Harness) — the agent-loop types a `.rag` `agent` node resolves to.

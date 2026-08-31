@@ -1,6 +1,6 @@
 ### TinyAgents
 
-Recursive language-model (RLM) harness for Rust.
+Provider-neutral agent harness and durable state-graph runtime for Rust.
 
 **Getting started**
 
@@ -11,7 +11,6 @@ Recursive language-model (RLM) harness for Rust.
 
 **Concepts**
 
-- [Recursion and RLM](Recursion-and-RLM)
 - [Architecture](Architecture)
 
 **Modules**
@@ -21,7 +20,6 @@ Recursive language-model (RLM) harness for Rust.
 - [Goals and Todos](Goals-and-Todos)
 - [Registry](Registry)
 - [Expressive Language (.rag)](Expressive-Language-RAG)
-- [REPL Language (.ragsh)](REPL-Language-RAGSH)
 
 **Providers**
 
@@ -33,6 +31,4 @@ Recursive language-model (RLM) harness for Rust.
 
 ---
 
-- [crates.io](https://crates.io/crates/tinyagents)
-- [docs.rs](https://docs.rs/tinyagents)
 - [GitHub](https://github.com/tinyhumansai/tinyagents)

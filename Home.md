@@ -1,103 +1,99 @@
 # TinyAgents Wiki
 
-**TinyAgents is a recursive language-model (RLM) harness for Rust:** a typed,
-durable runtime where language models call models, agents call agents, graphs
-run graphs, and a model can author, compile, and run the very workflow it is
-standing inside — all as inspectable, checkpointed, policy-checked Rust.
+TinyAgents is a small, provider-neutral agent harness for Rust, plus a durable
+typed state-graph runtime. It takes its shape from LangChain (models, tools,
+middleware, structured output, streaming, usage/cost) and LangGraph
+(`START`/`END`, nodes, conditional edges, channels/reducers, checkpoints,
+interrupts, subgraphs, time travel) — rebuilt as ordinary, typed Rust.
 
-> **New here?** Jump to **[Capabilities](Capabilities)** — the single master
-> index where an agent or human can discover *every* functionality of the crate
-> in one place and branch straight to the deep page for each.
+An agent can be exposed as a tool to another agent, and a graph node can embed
+a compiled graph. Those are composition features, used like any other node or
+tool, not a separate execution model.
 
-The repository `README.md` is the marketing-level overview (hero, diagrams,
-30-second start). This wiki is the implementation-oriented companion: how each
-surface works, how to set things up, how to develop against the crate, and the
-RLM execution model in depth.
+> **New here?** Jump to **[Capabilities](Capabilities)** — an index of what
+> each crate exposes, with links to the deep page for each.
 
-- crate: `tinyagents` (Rust 2024 edition, GPL-3.0-only)
-- crates.io: <https://crates.io/crates/tinyagents>
-- docs.rs: <https://docs.rs/tinyagents>
+The repository `README.md` is the top-level overview. This wiki is the
+implementation-oriented companion: how each crate works, how to set things up,
+and how to develop against the workspace.
+
+- workspace: Rust 2024 edition, GPL-3.0-only
 - source: <https://github.com/tinyhumansai/tinyagents>
+- every crate in this workspace is `publish = false` — none of them are on
+  crates.io or docs.rs; read the source or this wiki instead
 
-## Why "recursive"
+## No facade crate
 
-TinyAgents is architected around the Recursive Language Model execution model:
-treat a long prompt as an external *environment* a model interacts with through
-a REPL — examining, decomposing, and recursively calling itself (or sub-models)
-over snippets — instead of stuffing everything into one context window. The
-crate brings that model to Rust as a typed, durable harness. Recursion shows up
-concretely as:
+There is no `tinyagents` crate. The workspace is a set of focused crates and a
+consumer depends directly on the ones it needs:
 
-- **Sub-agents** — a harness agent is exposed *as a tool* to another agent
-  (`harness::subagent`), so orchestration is just a model calling a model.
-- **Recursion policy + depth tracking** — runs carry `root_run_id` /
-  `parent_run_id`, a recursion limit is enforced, and child runs roll their
-  events, usage, and cost up to the parent.
-- **Graphs that run graphs** — subgraph nodes (`graph::subgraph`) embed another
-  compiled graph; the REPL can drive a graph from inside a graph node.
-- **The REPL as the RLM core** — `.ragsh` makes context and prompts runtime
-  *values*; the model writes small programs, inspects output, and calls
-  sub-models / sub-agents / sub-graphs as functions.
-- **Self-authoring** — a model can emit a `.rag` blueprint that compiles through
-  the same registry-bound path as a human-authored file and runs on the same
-  runtime the model is already executing in.
+- `tinyagents-harness` — model calls, tools, middleware, structured output,
+  streaming, usage/cost, sub-agents.
+- `tinyagents-graph` — the durable typed state-graph runtime.
+- `tinyagents-language` — the `.rag` declarative blueprint format.
+- `tinyagents-registry` — the named capability catalog.
+- `tinyagents-session` — durable session history and run ledger.
+- `tinyagents-tracing` — shared, feature-gated tracing macros used by the
+  other crates.
+- `tinyagents-integration-tests` — cross-crate tests and the runnable
+  examples; not a library dependency.
 
-See [Recursion and RLM](Recursion-and-RLM) for the full treatment and research
-lineage (Zhang, Kraska, Khattab, "Recursive Language Models," 2025).
+See [Quick Start](Quick-Start) for the `Cargo.toml` snippet and feature flags.
 
-## The five surfaces
+## The crates
 
-TinyAgents is organized around five surfaces, used consistently across the docs:
+TinyAgents is organized around these crates, used consistently across the
+docs:
 
-1. **[Harness](Harness)** (`src/harness/`) — provider-neutral model calls, typed
-   tools, middleware, structured output, streaming, usage/cost, retry/limits,
-   cache, memory/embeddings, sub-agents, steering, summarization, testkit.
-2. **[Graph runtime](Graph-Runtime)** (`src/graph/`) — durable typed state
-   graphs: `START`/`END`, nodes, edges, conditional routing, commands, `Send`
-   fanout, reducers/channels, checkpoints, interrupts, subgraphs, streaming,
-   topology export, time travel.
-3. **[Registry](Registry)** (`src/registry/`) — named capability catalog
-   (models, tools, agents, graphs, stores, middleware, policy) that
-   `.rag`/`.ragsh` bind by name.
-4. **[Expressive language `.rag`](Expressive-Language-RAG)** (`src/language/`) —
-   declarative, side-effect-free blueprint format that compiles into the same
-   graph/harness runtime; the safe boundary for agent-authored plans.
-5. **[REPL language `.ragsh`](REPL-Language-RAGSH)** (`src/repl/`) — imperative,
-   capability-bound interactive orchestration; the RLM/CodeAct loop surface.
+1. **[Harness](Harness)** (`crates/tinyagents-harness/`) — provider-neutral
+   model calls, typed tools, middleware, structured output, streaming,
+   usage/cost, retry/limits, cache, memory/embeddings, sub-agents, steering,
+   summarization, testkit.
+2. **[Graph runtime](Graph-Runtime)** (`crates/tinyagents-graph/`) — durable
+   typed state graphs: `START`/`END`, nodes, edges, conditional routing,
+   commands, `Send` fanout, reducers/channels, checkpoints, interrupts,
+   subgraphs, streaming, topology export, time travel.
+3. **[Registry](Registry)** (`crates/tinyagents-registry/`) — named capability
+   catalog (models, tools, agents, graphs, routers, reducers) that `.rag`
+   binds by name.
+4. **[Expressive language `.rag`](Expressive-Language-RAG)**
+   (`crates/tinyagents-language/`) — a declarative, side-effect-free blueprint
+   format that compiles into the same graph/harness types as hand-written
+   Rust.
 
 ## Page index
 
 Getting started
 
 - [Home](Home) — this page.
-- [Capabilities](Capabilities) — master index of every crate functionality.
+- [Capabilities](Capabilities) — index of crate functionality.
 - [Quick Start](Quick-Start) — install, test, run an example, crate layout.
 - [Examples](Examples) — runnable graph, harness, provider, tool, structured
   output, sub-agent, and `.rag` examples.
 
 Concepts
 
-- [Recursion and RLM](Recursion-and-RLM) — the RLM execution model, the concrete
-  recursive surfaces, and research lineage.
-- [Architecture](Architecture) — how the five surfaces fit together.
+- [Architecture](Architecture) — how the crates fit together.
 
 Modules
 
 - [Harness](Harness) — model calls, tools, middleware, sub-agents, testkit.
 - [Graph Runtime](Graph-Runtime) — durable typed state graphs.
+- [Goals and Todos](Goals-and-Todos) — durable goals and the task-board kanban
+  built on the graph runtime.
 - [Registry](Registry) — named capability catalog.
-- [Expressive Language (.rag)](Expressive-Language-RAG) — declarative blueprints.
-- [REPL Language (.ragsh)](REPL-Language-RAGSH) — interactive orchestration.
+- [Expressive Language (.rag)](Expressive-Language-RAG) — declarative
+  blueprints.
 
 Providers and contributing
 
-- [Providers](Providers) — OpenAI, Anthropic, Ollama, DeepSeek, Groq, xAI,
-  OpenRouter, Together, Mistral, and OpenAI-compatible endpoints.
+- [Providers](Providers) — OpenAI, plus OpenAI-compatible presets for
+  Anthropic, DeepSeek, Groq, xAI, OpenRouter, Together, Mistral, and Ollama.
 - [Development](Development) — building, testing, linting, and contributing.
 
 ## Repository links
 
 - [Main repository](https://github.com/tinyhumansai/tinyagents)
 - [System specification](https://github.com/tinyhumansai/tinyagents/blob/main/docs/spec/README.md)
-- [Examples directory](https://github.com/tinyhumansai/tinyagents/tree/main/examples)
+- [Examples directory](https://github.com/tinyhumansai/tinyagents/tree/main/crates/tinyagents-integration-tests/examples)
 - [Contributing guide](https://github.com/tinyhumansai/tinyagents/blob/main/CONTRIBUTING.md)

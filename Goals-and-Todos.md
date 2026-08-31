@@ -1,16 +1,16 @@
 # Goals and Todos
 
-The graph runtime ships two **per-thread productivity primitives** — a durable
-**goal** (`graph::goals`) and a kanban **task board** (`graph::todos`). They let
-a graph or agent carry intent across turns: *what* it is trying to achieve (one
-objective) and *the concrete steps* it is working through (a list of cards).
-Both are provider-neutral, offline-testable, and persist on the same
-[`harness::store::Store`](Harness.md) abstraction the rest of the crate uses.
+`tinyagents-graph` ships two **per-thread productivity primitives** — a durable
+**goal** (`tinyagents_graph::goals`) and a kanban **task board**
+(`tinyagents_graph::todos`). They let a graph or agent carry intent across
+turns: *what* it is trying to achieve (one objective) and *the concrete steps*
+it is working through (a list of cards). Both are provider-neutral,
+offline-testable, and persist on the same
+[`tinyagents_harness::store::Store`](Harness) abstraction the rest of the
+harness uses.
 
-They are the Rust-native descendants of OpenHuman's `thread_goals` and task
-board, minus the app-specific coupling (event bus, RPC envelopes, heartbeat
-scheduler): the primitives are pure runtime state plus harness tools, driven off
-the [Graph Runtime](Graph-Runtime.md).
+The primitives are pure runtime state plus harness tools, driven off the
+[Graph Runtime](Graph-Runtime).
 
 - **Goal** — exactly one durable objective *per thread* (a "completion
   contract"). A model creates/replaces it, works it across turns, and marks it
@@ -33,7 +33,7 @@ flowchart LR
 
 ---
 
-## graph::goals — the per-thread goal
+## `tinyagents_graph::goals` — the per-thread goal
 
 ### Data model
 
@@ -50,12 +50,12 @@ Ownership is **asymmetric**: a model may create/replace a goal and mark it
 `Complete`; `Paused` / `BudgetLimited` are system-driven (host control and
 accounting). The goal carries an optional `token_budget`, cumulative
 `tokens_used` / `time_used_seconds`, and a `continuation_suppressed` one-shot
-flag (see [Continuation](#continuation-heartbeat--graph)).
+flag (see [Continuation](#continuation-keeping-a-goal-moving)).
 
 ```rust
 use std::sync::Arc;
-use tinyagents::goal_store;
-use tinyagents::harness::store::{InMemoryStore, Store};
+use tinyagents_graph::goal_store;
+use tinyagents_harness::store::{InMemoryStore, Store};
 
 let store: Arc<dyn Store> = Arc::new(InMemoryStore::default());
 
@@ -82,20 +82,25 @@ silently drops stale accounting from a goal that was already replaced.
 execution context — never a tool argument — so a model cannot address another
 thread's goal.
 
+`register_goal_tools` takes a `&mut ToolRegistry<State>` directly (useful when
+building a registry standalone); against an `AgentHarness`, register each tool
+from `goal_tools` individually:
+
 ```rust
-use tinyagents::register_goal_tools;
-use tinyagents::harness::runtime::AgentHarness;
+use tinyagents_graph::goal_tools;
+use tinyagents_harness::runtime::AgentHarness;
 
 let mut harness: AgentHarness<()> = AgentHarness::new();
-register_goal_tools(harness.tools_mut(), store.clone()); // goal_get/goal_set/goal_complete
+for tool in goal_tools(store.clone()) {
+    harness.register_tool(tool); // goal_get/goal_set/goal_complete
+}
 ```
 
-### Continuation (heartbeat → graph)
+### Continuation (keeping a goal moving)
 
-The interesting part: how a stored goal keeps *driving work*. OpenHuman used an
-out-of-band heartbeat that injected one continuation turn when an active goal
-went idle. TinyAgents has no heartbeat and no ambient agent, so the same
-behaviour is re-expressed **on the graph runtime**, three ways.
+The interesting part: how a stored goal keeps *driving work* without an
+external scheduler. There is no heartbeat process and no ambient agent, so
+continuation is expressed **on the graph runtime**, three ways.
 
 #### 1. `goal_gate_node` (primary) — a self-driving bounded loop
 
@@ -125,11 +130,11 @@ Each gate activation:
    - otherwise → back to `work_node` (loop).
 
 The graph's `recursion_limit` is the hard backstop, so the loop can never spin
-forever. `made_progress == false` is the graph analogue of OpenHuman's "the turn
+forever. `made_progress == false` mirrors "the turn
 produced no tool calls".
 
 ```rust
-use tinyagents::{goal_gate_node, GoalProgress, GraphBuilder, END};
+use tinyagents_graph::{END, GoalProgress, GraphBuilder, goal_gate_node};
 
 let gate = goal_gate_node::<St, St>(store.clone(), "work", |s: &St| GoalProgress {
     tokens_used: s.last_turn_tokens,
@@ -158,7 +163,7 @@ one-shot-suppresses a no-progress turn.
 
 ```rust
 use std::time::Duration;
-use tinyagents::{run_continuation_tick, TurnOutcome};
+use tinyagents_graph::{TurnOutcome, run_continuation_tick};
 
 let ran = run_continuation_tick(&store, Duration::from_secs(600), 2, |goal| async move {
     // run one turn toward `goal.objective`, return what it spent
@@ -177,10 +182,10 @@ self-driving iteration.
 
 The graph runtime is provider-neutral and **does not meter tokens per node**, so
 accounting is *explicit*: the work node (typically a
-[`subagent_node`](Graph-Runtime.md#sub-agent-nodes-graphsubagent_node) whose
-output carries usage) writes what it spent into `State`, and the caller's
-`progress` / `run_turn` closure reports it. This is the one place the mapping
-from OpenHuman is not purely mechanical.
+[`subagent_node`](Graph-Runtime#sub-agent-nodes-tinyagents_graphsubagent_node)
+whose output carries usage) writes what it spent into `State`, and the
+caller's `progress` closure reports it to `goal_gate_node` /
+`run_continuation_tick`.
 
 ### Single-process persistence caveat
 
@@ -193,7 +198,7 @@ through one process for multi-writer deployments.
 
 ---
 
-## graph::todos — the per-thread task board
+## `tinyagents_graph::todos` — the per-thread task board
 
 ### Data model
 
@@ -223,16 +228,16 @@ card's blocker from its notes, and recomputes order.
 
 ### CRUD and invariants
 
-The `graph::todos::store` (crate-root alias `todo_store`) module is the
+The `tinyagents_graph::todos::store` module (re-exported at the crate root as `todo_store`) is the
 programmatic surface; every op returns a `TodosSnapshot` (normalised cards +
 markdown):
 
 ```rust
-use tinyagents::todo_store;
+use tinyagents_graph::todo_store;
 
 let snap = todo_store::add(&store, "thread-1", "Write the changelog", Default::default()).await?;
 let id = snap.cards[0].id.clone();
-todo_store::update_status(&store, "thread-1", &id, tinyagents::TaskCardStatus::InProgress).await?;
+todo_store::update_status(&store, "thread-1", &id, tinyagents_graph::TaskCardStatus::InProgress).await?;
 println!("{}", todo_store::list(&store, "thread-1").await?.markdown);
 ```
 
@@ -252,13 +257,17 @@ Ops: `add`, `edit`, `update_status`, `decide_plan`, `revise_plan`, `remove`,
 
 `TodoTool` is a single **multiplexer** harness tool dispatching on an `op` field
 over the whole CRUD surface, so a model sees one tool. Build it with `todo_tools`
-/ `register_todo_tools`. The board is bound to the tool context's thread id
-(never a tool argument); domain errors (unknown id, invariant violation) are
-surfaced to the model as tool errors rather than failing the run.
+(a `Vec<Arc<TodoTool>>`, one entry) or `register_todo_tools` against a standalone
+`ToolRegistry`. The board is bound to the tool context's thread id (never a tool
+argument); domain errors (unknown id, invariant violation) are surfaced to the
+model as tool errors rather than failing the run.
 
 ```rust
-use tinyagents::register_todo_tools;
-register_todo_tools(harness.tools_mut(), store.clone()); // exposes the `todo` tool
+use tinyagents_graph::todo_tools;
+
+for tool in todo_tools(store.clone()) {
+    harness.register_tool(tool); // exposes the `todo` tool
+}
 ```
 
 ---
@@ -271,7 +280,7 @@ goal is the completion contract, a board holds three cards, and a
 board by one kanban transition and completes the goal once every card is done.
 
 ```text
-cargo run --example goals_and_todos
+cargo run -p tinyagents-integration-tests --example goals_and_todos
 ```
 
 ```text
@@ -304,16 +313,18 @@ Keys are hex-encoded so arbitrary thread ids stay valid across every backend.
 
 Both modules ship exhaustive unit tests on `InMemoryStore` (types, store
 invariants, tools, and the gate loop), plus end-to-end integration tests:
-`tests/e2e_graph_goals.rs` drives a self-driving goal loop until complete, and
-`tests/e2e_graph_todos.rs` drives the `todo` tool through a `MockModel` agent
+`crates/tinyagents-integration-tests/tests/e2e_graph_goals.rs` drives a
+self-driving goal loop until complete, and
+`crates/tinyagents-integration-tests/tests/e2e_graph_todos.rs` drives the
+`todo` tool through a `MockModel` agent
 loop and asserts the board persists to the thread.
 
 ## See also
 
-- [Graph Runtime](Graph-Runtime.md) — the durable executor these primitives run
+- [Graph Runtime](Graph-Runtime) — the durable executor these primitives run
   on (nodes, commands, `recursion_limit`, sub-agent nodes).
-- [Harness](Harness.md) — the `Store` abstraction and the `Tool` trait both
+- [Harness](Harness) — the `Store` abstraction and the `Tool` trait both
   primitives build on.
-- [Examples](Examples.md) — the runnable `goals_and_todos` example.
+- [Examples](Examples) — the runnable `goals_and_todos` example.
 - Module specs: `docs/modules/graph/goals.md`, `docs/modules/graph/todos.md`, and
-  the source READMEs under `src/graph/goals/` and `src/graph/todos/`.
+  the source READMEs under `crates/tinyagents-graph/src/goals/` and `crates/tinyagents-graph/src/todos/`.
