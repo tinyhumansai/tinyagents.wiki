@@ -452,12 +452,10 @@ A `ValidationReport` (`ok`, `errors`, `warnings`) is computed over the topology:
 are non-fatal observations (unreachable / dead-end nodes). A compiled graph's
 report is already clean; a builder-stage topology may surface in-progress issues.
 
-Extract one with `CompiledGraph::topology()` or `GraphBuilder::topology()`, or
-from a `.rag` `Blueprint` via `blueprint_to_topology`. Render it with
+Extract one with `CompiledGraph::topology()` or `GraphBuilder::topology()`. Render it with
 `to_json` / `from_json` (round-trippable JSON for snapshots and tooling),
-`to_mermaid` (a Mermaid diagram for docs and UIs), or `blueprint_to_json` /
-`blueprint_to_mermaid` straight from a blueprint. This makes a graph — whether
-hand-written or built from a `.rag` file — inspectable before it runs.
+`to_mermaid` (a Mermaid diagram for docs and UIs). This makes a graph
+inspectable before it runs.
 
 ## Testkit (`tinyagents_graph::testkit`)
 
@@ -486,14 +484,12 @@ topology stay explicit and inspectable.
 Reach for the graph runtime when a workflow needs explicit state transitions,
 branch routing, guarded loops, checkpointing/resume, inspectable topology,
 deterministic tests around model calls, sub-agent orchestration, or human review
-points. For a single model call, use the [Harness](Harness.md) directly. A
-`.rag` blueprint (see [Expressive Language](Expressive-Language-RAG.md)) lowers
-into these same graph types.
+points. For a single model call, use the [Harness](Harness.md) directly.
 
 ## See also
 
 - [Architecture](Architecture.md) — the crates and how they compose.
-- [Registry](Registry.md) — names that `.rag` binds, including graphs.
+- [Registry](Registry.md) — named runtime capabilities.
 - [Harness](Harness.md) — sub-agents as tools, the counterpart to sub-agent nodes.
 - [Goals and Todos](Goals-and-Todos.md) — per-thread goal + task-board primitives.
 - Module spec: `docs/modules/graph/README.md` and its sub-pages.

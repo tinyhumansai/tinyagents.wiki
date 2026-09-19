@@ -4,8 +4,8 @@ An index of what each TinyAgents crate exposes, with a link to the page that
 documents it. Start here, find the crate you need, and follow the link.
 
 The workspace has no facade crate:
-[Harness](Harness), [Graph runtime](Graph-Runtime), [Registry](Registry), and
-[Expressive `.rag`](Expressive-Language-RAG) are separate crates, plus
+[Harness](Harness), [Graph runtime](Graph-Runtime), and [Registry](Registry)
+are separate crates, plus
 [Providers](Providers) at the leaves and testkit/conformance helpers for
 tests. See [Architecture](Architecture) for how they depend on each other.
 
@@ -59,15 +59,8 @@ tests. See [Architecture](Architecture) for how they depend on each other.
 | --- | --- | --- |
 | Component identity | `ComponentId`/`ComponentKind`/`ComponentMetadata` describe capabilities | [Registry](Registry#component-identity-component) |
 | Capability registry | Register/resolve models, tools, graphs, agents by name | [Registry](Registry#the-capability-registry-capability) |
-| Bind `.rag` by name | Validate agent-authored `.rag` source against registered capabilities before it runs | [Registry](Registry#binding-rag-capabilities-by-name) |
 | Model catalog | Offline pricing, context windows, capability facts | [Registry](Registry#the-model-catalog-catalog) |
 | Model router | Declarative workload tiers mapped onto registered models with fallback chains | [Registry](Registry) |
-
-## Expressive language `.rag`
-
-| Capability | What it does | Where |
-| --- | --- | --- |
-| `.rag` blueprints | Declarative, side-effect-free workflow source that compiles into the same graph/harness types as hand-written Rust | [Expressive Language (.rag)](Expressive-Language-RAG) |
 
 ## Providers — model backends at the leaves
 

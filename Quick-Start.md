@@ -30,7 +30,6 @@ Add only the crates your project actually uses:
 
 - `tinyagents-harness` — model calls, tools, middleware, streaming.
 - `tinyagents-graph` — the durable state-graph runtime.
-- `tinyagents-language` — the `.rag` blueprint format.
 - `tinyagents-registry` — the named capability catalog.
 - `tinyagents-session` — durable session history.
 
@@ -47,7 +46,6 @@ Each crate gates its own optional backends:
   `tracing`.
 - `tinyagents-graph`: `sqlite` (`SqliteCheckpointer`), `tracing`.
 - `tinyagents-registry` and `tinyagents-session`: `tracing` only.
-- `tinyagents-language`: no optional features.
 
 Tracing instrumentation compiles to a no-op unless the `tracing` feature is
 enabled on the crate you're using. Enable what you need:
@@ -120,10 +118,10 @@ cargo run -p tinyagents-integration-tests --example openai_chat
 ```
 
 Other offline examples include `complex_graph`, `durable_graph`,
-`resilient_graph`, `agent_loop_tools`, `rag_blueprint`, `goals_and_todos`, and
+`resilient_graph`, `agent_loop_tools`, `goals_and_todos`, and
 `subconscious_loop`; hosted examples include `openai_tools`,
 `openai_structured`, `openai_graph_agent`, `orchestrator_subagents`, and
-`openai_self_blueprint`. See [Examples](Examples).
+other provider-backed examples. See [Examples](Examples).
 
 ## Crate layout
 
@@ -138,9 +136,7 @@ navigate:
   nodes, edges, conditional routing, commands, `Send` fanout,
   reducers/channels, checkpoints, interrupts, subgraphs, and topology export.
 - `crates/tinyagents-registry/` — the named capability catalog (models, tools,
-  agents, graphs, routers, reducers) that `.rag` binds by name.
-- `crates/tinyagents-language/` — the declarative `.rag` blueprint language
-  (lexer → parser → compiler).
+  agents, graphs, routers, and reducers).
 - `crates/tinyagents-session/` — durable SQLite-backed session history and run
   ledger.
 - `crates/tinyagents-tracing/` — shared, feature-gated tracing macros.
@@ -154,8 +150,7 @@ Supporting paths:
 
 ## Next steps
 
-- [Examples](Examples) — work through the runnable examples, including the
-  `.rag` blueprint demos.
+- [Examples](Examples) — work through the runnable examples.
 - [Architecture](Architecture) — how the crates compose end to end.
 - [Harness](Harness) and [Graph Runtime](Graph-Runtime) — the two crates most
   applications start with.

@@ -132,27 +132,6 @@ flow:
 The orchestrator never holds a direct handle to a sub-agent; it only knows
 names and looks them up in the registry when it decides to use one.
 
-## `rag_blueprint` (offline)
-
-Compiles a `.rag` blueprint (a small support-ticket workflow) and binds its
-capabilities. The example parses the source into a `Program`, `compile`s it
-into a `Blueprint`, prints the node/edge/route structure, then calls
-`bind_capabilities` to resolve the blueprint's referenced model and tools
-against a `CapabilityResolver` allowlist.
-
-## `openai_self_blueprint` (needs `OPENAI_API_KEY`)
-
-OpenAI is asked to emit `.rag` source for a small agent graph (given the
-grammar plus a worked example in the system prompt). The `.rag` text is
-extracted from the reply and run through the same pipeline as a
-human-authored blueprint: `parse_str` -> `compile` -> print the `Blueprint`
--> `bind_capabilities` against a `CapabilityResolver` allowlist -> build the
-graph with a `NodeFactory` -> run to `END`. The model only ever produces
-declarative source; it does not execute code, and the capability allowlist
-is what keeps an unexpected model or tool name from being usable. A parse or
-compile failure prints the diagnostic and the offending source instead of
-panicking.
-
 ## `subconscious_loop` (offline)
 
 A multi-file example under `examples/subconscious_loop/` (see its own

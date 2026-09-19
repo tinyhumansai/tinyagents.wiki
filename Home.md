@@ -30,7 +30,6 @@ consumer depends directly on the ones it needs:
 - `tinyagents-harness` — model calls, tools, middleware, structured output,
   streaming, usage/cost, sub-agents.
 - `tinyagents-graph` — the durable typed state-graph runtime.
-- `tinyagents-language` — the `.rag` declarative blueprint format.
 - `tinyagents-registry` — the named capability catalog.
 - `tinyagents-session` — durable session history and run ledger.
 - `tinyagents-tracing` — shared, feature-gated tracing macros used by the
@@ -54,12 +53,7 @@ docs:
    commands, `Send` fanout, reducers/channels, checkpoints, interrupts,
    subgraphs, streaming, topology export, time travel.
 3. **[Registry](Registry)** (`crates/tinyagents-registry/`) — named capability
-   catalog (models, tools, agents, graphs, routers, reducers) that `.rag`
-   binds by name.
-4. **[Expressive language `.rag`](Expressive-Language-RAG)**
-   (`crates/tinyagents-language/`) — a declarative, side-effect-free blueprint
-   format that compiles into the same graph/harness types as hand-written
-   Rust.
+   catalog for models, tools, agents, graph descriptors, routers, and reducers.
 
 ## Page index
 
@@ -69,7 +63,7 @@ Getting started
 - [Capabilities](Capabilities) — index of crate functionality.
 - [Quick Start](Quick-Start) — install, test, run an example, crate layout.
 - [Examples](Examples) — runnable graph, harness, provider, tool, structured
-  output, sub-agent, and `.rag` examples.
+  output, and sub-agent examples.
 
 Concepts
 
@@ -82,8 +76,6 @@ Modules
 - [Goals and Todos](Goals-and-Todos) — durable goals and the task-board kanban
   built on the graph runtime.
 - [Registry](Registry) — named capability catalog.
-- [Expressive Language (.rag)](Expressive-Language-RAG) — declarative
-  blueprints.
 
 Providers and contributing
 

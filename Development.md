@@ -24,7 +24,6 @@ documentation expectations every change is held to.
     `tracing`.
   - `tinyagents-graph`: `sqlite` (`SqliteCheckpointer`), `tracing`.
   - `tinyagents-registry`, `tinyagents-session`: `tracing`.
-  - `tinyagents-language`: no optional features.
 
 ## Canonical commands
 
@@ -64,9 +63,7 @@ crates/tinyagents-harness/          provider-neutral model calls, tools,
                                      middleware, streaming, sub-agents
 crates/tinyagents-graph/            durable typed state-graph runtime (nodes,
                                      edges, checkpoints, subgraphs)
-crates/tinyagents-registry/         named capability catalog bound by .rag
-crates/tinyagents-language/         the declarative .rag blueprint language
-                                     (lexer -> parser -> compiler)
+crates/tinyagents-registry/         named capability catalog
 crates/tinyagents-session/          durable SQLite-backed session history
 crates/tinyagents-tracing/          shared, feature-gated tracing macros
 crates/tinyagents-integration-tests/  cross-crate tests/ and examples/
@@ -180,7 +177,7 @@ repository, not a fork):
 ### Commits
 
 Use concise, imperative commit subjects (for example, `Add graph route
-validation tests` or `Document expressive language safety boundary`). Make
+validation tests` or `Document graph runtime safety boundary`). Make
 small, focused commits: each should cover one logical change, build
 independently, and avoid mixing formatting, refactors, and behavior changes
 unless they are inseparable.
