@@ -171,14 +171,14 @@ coverage is in `tests/e2e_subconscious_loop_example.rs`.
 
 ## `goals_and_todos` (offline)
 
-Wires a durable goal (`tinyagents_graph::goals`) and a kanban task board
+Wires a durable goal (`tinyagents_graph::goals`) and a todo list
 (`tinyagents_graph::todos`) together on one thread, backed by a shared
-`InMemoryStore`, and lets the goal drive the board. A `ThreadGoal` ("ship the
-v2 release") is the completion contract with a token budget; a `TaskBoard`
-holds three cards; a `goal_gate_node` loops, advancing the board by one
-kanban transition (Todo -> InProgress -> Done) per iteration, accounting
-token usage against the goal's budget, and completing the goal once every
-card is done. See [Goals and Todos](Goals-and-Todos) for the full design.
+`InMemoryStore`, and lets the goal drive the list. A `ThreadGoal` ("ship the
+v2 release") is the completion contract with a token budget; a `TodoList`
+holds three steps; a `goal_gate_node` loops, rewriting the list one
+transition further along (Pending -> InProgress -> Completed) per iteration,
+accounting token usage against the goal's budget, and completing the goal once
+every step is done. See [Goals and Todos](Goals-and-Todos) for the full design.
 
 ---
 

@@ -398,11 +398,11 @@ fields (`parent_run_id`, `root_run_id`, `thread_id`, `node_id`, `status`), a
 inclusive `created_after_ms` / `created_before_ms` window in Unix-epoch
 milliseconds (builders: `with_kind`, `created_between`).
 
-## Per-thread goals and task boards (`tinyagents_graph::goals`, `tinyagents_graph::todos`)
+## Per-thread goals and todos (`tinyagents_graph::goals`, `tinyagents_graph::todos`)
 
 Two per-thread productivity primitives ride on the graph runtime and persist on
 the [Harness](Harness.md) `Store`: a durable **goal** (`ThreadGoal`, one
-objective per thread) and a kanban **task board** (`TaskBoard`, a list of cards
+objective per thread) and a **todo list** (`TodoList`, a checklist of steps
 per thread with a single-`in_progress` invariant). Both are exposed as harness
 tools, and a `goal_gate_node` wires a bounded, self-driving continuation loop
 directly into a graph. See **[Goals and Todos](Goals-and-Todos.md)** for the

@@ -47,7 +47,7 @@ tests. See [Architecture](Architecture) for how they depend on each other.
 | Sub-agent nodes | Embed a harness agent as a graph node | [Graph Runtime](Graph-Runtime#sub-agent-nodes-tinyagents_graphsubagent_node) |
 | Recursion policy | Bound depth, per-node visits, and total steps for sub-agent/subgraph chains | [Graph Runtime](Graph-Runtime#nesting-limits-and-the-run-tree-tinyagents_graphrecursion) |
 | Orchestration tools | Model-callable child-task supervision (`orchestrate_*`) | [Graph Runtime](Graph-Runtime#orchestration-tools-tinyagents_graphorchestration) |
-| Goals and task boards | A durable `ThreadGoal` and `TaskBoard` kanban, exposed as harness tools | [Goals and Todos](Goals-and-Todos) |
+| Goals and todos | A durable `ThreadGoal` and a `TodoList` checklist, exposed as harness tools | [Goals and Todos](Goals-and-Todos) |
 | Streaming & events | `GraphEvent`s + `StreamMode` projections | [Graph Runtime](Graph-Runtime#streaming-and-events-tinyagents_graphstream) |
 | Durable graph observability | Journals, status store, latency metrics | [Graph Runtime](Graph-Runtime#durable-observability-tinyagents_graphobservability) |
 | Topology export | JSON/Mermaid export of a graph's structure | [Graph Runtime](Graph-Runtime#topology-export-and-visualization-tinyagents_graphexport) |

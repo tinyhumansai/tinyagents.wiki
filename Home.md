@@ -79,7 +79,7 @@ Modules
 
 - [Harness](Harness) — model calls, tools, middleware, sub-agents, testkit.
 - [Graph Runtime](Graph-Runtime) — durable typed state graphs.
-- [Goals and Todos](Goals-and-Todos) — durable goals and the task-board kanban
+- [Goals and Todos](Goals-and-Todos) — durable goals and the per-thread todo list
   built on the graph runtime.
 - [Registry](Registry) — named capability catalog.
 - [Expressive Language (.rag)](Expressive-Language-RAG) — declarative

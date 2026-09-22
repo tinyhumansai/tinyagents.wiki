@@ -1,10 +1,10 @@
 # Goals and Todos
 
 `tinyagents-graph` ships two **per-thread productivity primitives** — a durable
-**goal** (`tinyagents_graph::goals`) and a kanban **task board**
+**goal** (`tinyagents_graph::goals`) and a **todo list**
 (`tinyagents_graph::todos`). They let a graph or agent carry intent across
 turns: *what* it is trying to achieve (one objective) and *the concrete steps*
-it is working through (a list of cards). Both are provider-neutral,
+it is working through (a checklist). Both are provider-neutral,
 offline-testable, and persist on the same
 [`tinyagents_harness::store::Store`](Harness) abstraction the rest of the
 harness uses.
@@ -15,10 +15,10 @@ The primitives are pure runtime state plus harness tools, driven off the
 - **Goal** — exactly one durable objective *per thread* (a "completion
   contract"). A model creates/replaces it, works it across turns, and marks it
   complete.
-- **Task board** — an ordered *list* of task cards per thread, with a small
-  kanban lifecycle and a single-`in_progress` invariant.
+- **Todo list** — an ordered checklist of steps per thread, each `pending`,
+  `in_progress` or `completed`, with a single-`in_progress` invariant.
 
-A goal is the intent; the board holds the work items. They are independent (no
+A goal is the intent; the list holds the steps. They are independent (no
 code-level containment) but pair naturally: both keyed by the same `thread_id`,
 persisted side by side.
 
@@ -26,9 +26,9 @@ persisted side by side.
 flowchart LR
     subgraph Thread["thread: release-thread"]
       Goal["ThreadGoal<br/>“Ship the v2 release”<br/>status=active, budget=100k"]
-      Board["TaskBoard<br/>[ ] changelog<br/>[~] tag release<br/>[x] publish"]
+      Todos["TodoList<br/>[x] changelog<br/>[~] tag release<br/>[ ] publish"]
     end
-    Goal -. drives .-> Board
+    Goal -. drives .-> Todos
 ```
 
 ---
@@ -198,69 +198,57 @@ through one process for multi-writer deployments.
 
 ---
 
-## `tinyagents_graph::todos` — the per-thread task board
+## `tinyagents_graph::todos` — the per-thread todo list
 
 ### Data model
 
-A [`TaskBoard`] is an ordered list of [`TaskBoardCard`]s. Each card has a
-lifecycle status and rich optional metadata (objective, plan steps, assigned
-agent, allowed tools, acceptance criteria, evidence, notes, blocker, approval
-mode, source metadata).
+A [`TodoList`] is an ordered list of [`TodoItem`]s. Each item is a line of
+content plus a status — and nothing else: no ids, no approvals, no assignment.
+It is the shape Claude Code and Codex keep, and the model rewrites the whole
+list as it works.
 
 ```mermaid
 flowchart LR
-    Todo[Todo] --> InProgress[InProgress]
-    InProgress --> Done[Done]
-    InProgress --> Blocked[Blocked]
-    Blocked --> InProgress
-    Todo -.plan gate.-> Awaiting[AwaitingApproval]
-    Awaiting -->|approve| Ready[Ready]
-    Awaiting -->|reject| Rejected[Rejected]
-    Ready --> InProgress
+    Pending[Pending] --> InProgress[InProgress]
+    InProgress --> Completed[Completed]
 ```
 
-`render_markdown` renders a card list as GitHub-flavored markdown with per-status
-markers — `[ ]` todo/ready, `[x]` done, `[~]` in progress, `[!]` blocked, `[?]`
-awaiting approval, `[-]` rejected — plus indented metadata. `parse_status`
-accepts aliases (`pending`→`Todo`, `approved`→`Ready`, …). `normalise_board`
-generates missing ids, trims fields, drops empty-title cards, backfills a blocked
-card's blocker from its notes, and recomputes order.
+`render_markdown` renders the list as GitHub-flavored markdown with per-status
+markers — `[ ]` pending, `[~]` in progress, `[x]` completed — one line per
+item. `parse_status` accepts aliases (`todo`→`Pending`, `done`→`Completed`,
+…). `normalise_list` trims content and drops empty items.
 
-### CRUD and invariants
+### Store and invariant
 
 The `tinyagents_graph::todos::store` module (re-exported at the crate root as `todo_store`) is the
-programmatic surface; every op returns a `TodosSnapshot` (normalised cards +
+programmatic surface; every op returns a `TodosSnapshot` (normalised items +
 markdown):
 
 ```rust
-use tinyagents_graph::todo_store;
+use tinyagents_graph::{TodoItem, TodoStatus, todo_store};
 
-let snap = todo_store::add(&store, "thread-1", "Write the changelog", Default::default()).await?;
-let id = snap.cards[0].id.clone();
-todo_store::update_status(&store, "thread-1", &id, tinyagents_graph::TaskCardStatus::InProgress).await?;
+todo_store::replace(&store, "thread-1", vec![
+    TodoItem::with_status("Write the changelog", TodoStatus::InProgress),
+    TodoItem::new("Tag the release"),
+]).await?;
 println!("{}", todo_store::list(&store, "thread-1").await?.markdown);
 ```
 
-Ops: `add`, `edit`, `update_status`, `decide_plan`, `revise_plan`, `remove`,
-`replace`, `clear`, `list`, `claim_card`, `set_session_thread`. Invariants:
+Ops: `replace`, `clear`, `list`, plus the raw `get` / `delete` for hosts.
+Invariant:
 
-- **Single in-progress** — at most one card may be `InProgress`; a violation is a
-  `Validation` error on `add` / `edit` / `replace` / `claim_card`, never silently
-  fixed.
-- `decide_plan` only transitions an `AwaitingApproval` card (approve → `Ready`,
-  reject → `Rejected`); a stale decision errors. `revise_plan` rejects every
-  awaiting card and is a lenient no-op when none awaits.
-- `claim_card` is an atomic compare-and-set: transition from one of `expected`
-  to `target` under the lock, else reject.
+- **Single in-progress** — at most one item may be `InProgress`; a violation
+  is a `Validation` error on `replace`, never silently fixed.
 
 ### The `todo` tool
 
-`TodoTool` is a single **multiplexer** harness tool dispatching on an `op` field
-over the whole CRUD surface, so a model sees one tool. Build it with `todo_tools`
-(a `Vec<Arc<TodoTool>>`, one entry) or `register_todo_tools` against a standalone
-`ToolRegistry`. The board is bound to the tool context's thread id (never a tool
-argument); domain errors (unknown id, invariant violation) are surfaced to the
-model as tool errors rather than failing the run.
+`TodoTool` is the harness tool named `todo`. One call writes the whole list
+(`{"todos": [{"content", "status"}]}`); omitting `todos` reads it back. Build
+it with `todo_tools` (a `Vec<Arc<TodoTool>>`, one entry) or
+`register_todo_tools` against a standalone `ToolRegistry`. The list is bound to
+the tool context's thread id (never a tool argument); domain errors (blank
+content, unknown status, two in-progress) are surfaced to the model as tool
+errors rather than failing the run.
 
 ```rust
 use tinyagents_graph::todo_tools;
@@ -275,9 +263,10 @@ for tool in todo_tools(store.clone()) {
 ## Putting them together
 
 The [`goals_and_todos` example](Examples.md) wires both on one thread: a durable
-goal is the completion contract, a board holds three cards, and a
-`goal_gate_node` forms a self-driving loop where each iteration advances the
-board by one kanban transition and completes the goal once every card is done.
+goal is the completion contract, a list holds three steps, and a
+`goal_gate_node` forms a self-driving loop where each iteration rewrites the
+list one transition further along and completes the goal once every step is
+done.
 
 ```text
 cargo run -p tinyagents-integration-tests --example goals_and_todos
@@ -286,12 +275,12 @@ cargo run -p tinyagents-integration-tests --example goals_and_todos
 ```text
 Running the goal-driven loop:
   → started: Write the changelog
-  ✓ done: Write the changelog
+  ✓ completed: Write the changelog
   → started: Tag the release
-  ✓ done: Tag the release
+  ✓ completed: Tag the release
   → started: Publish the crate
-  ✓ done: Publish the crate
-  ★ all cards done → goal complete
+  ✓ completed: Publish the crate
+  ★ all steps completed → goal complete
 
 Goal: Ship the v2 release — status=complete, tokens_used=3500/100000
 ```
@@ -303,7 +292,7 @@ Goal: Ship the v2 release — status=complete, tokens_used=3500/100000
 | | Namespace | Key | Value |
 | --- | --- | --- | --- |
 | Goal | `graph.goals` | `hex(thread_id)` | one `ThreadGoal` |
-| Board | `graph.todos` | `hex(thread_id)` | one `TaskBoard` |
+| Todos | `graph.todos` | `hex(thread_id)` | one `TodoList` |
 
 Both back onto any `Store` implementation — `InMemoryStore` for tests and
 prototypes, `FileStore` for durable local state, or the `sqlite`-feature backend.
@@ -317,7 +306,7 @@ invariants, tools, and the gate loop), plus end-to-end integration tests:
 self-driving goal loop until complete, and
 `crates/tinyagents-integration-tests/tests/e2e_graph_todos.rs` drives the
 `todo` tool through a `MockModel` agent
-loop and asserts the board persists to the thread.
+loop and asserts the list persists to the thread.
 
 ## See also
 
