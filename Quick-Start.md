@@ -39,7 +39,7 @@ Add only the crates your project actually uses:
 - `tinyagents-definition` — the host-owned agent definition vocabulary.
 - `tinyagents-live` — live (realtime voice) agent sessions.
 
-The OpenAI-compatible provider (`tinyinference::providers::openai::OpenAiModel`,
+The OpenAI-compatible provider (`tinyinference_llm::providers::openai::OpenAiModel`,
 a dependency of `tinyagents-harness`) is compiled in by default, and the build
 stays offline unless you actually make a call.
 

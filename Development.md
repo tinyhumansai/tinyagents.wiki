@@ -131,7 +131,7 @@ that, split it into focused files and link them from the module's
   invocation, sub-agent/subgraph behavior, or public model request/response
   shapes.
 
-Much of the suite leans on `tinyinference::providers::MockModel` — a
+Much of the suite leans on `tinyinference_llm::providers::MockModel` — a
 deterministic, network-free `ChatModel` with `echo`, `constant`,
 `with_responses`, and `with_tool_call` constructors — so graph and harness
 behavior can be tested without any provider.

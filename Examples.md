@@ -368,7 +368,7 @@ creation-time window. *(See `crates/tinyagents-tasks/src/lib_tests.rs`, `list_to
 use serde_json::json;
 use tinyagents_tasks::{OrchestrationTool, OrchestrationToolKind};
 use tinyagents_harness::tool::Tool;
-use tinyinference::tool::ToolCall;
+use tinyinference_llm::tool::ToolCall;
 
 let list = OrchestrationTool::new(OrchestrationToolKind::List, store);
 let result = list

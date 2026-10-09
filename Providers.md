@@ -1,21 +1,21 @@
 # Providers
 
 The harness keeps model calls behind a provider-neutral trait
-(`tinyinference::model::ChatModel`). A provider adapter translates a
+(`tinyinference_llm::model::ChatModel`). A provider adapter translates a
 `ModelRequest` into the provider's wire format and normalizes the response,
 usage, streaming chunks, and errors back into TinyAgents types, so the rest of
 the harness never sees provider-specific shapes.
 
 Model providers live in `tinyinference`, a vendored crate that
 `tinyagents-harness` depends on (`vendor/tinyinference/crates/tinyinference`).
-Import paths below are `tinyinference::...`, not `tinyagents_harness::...`.
+Import paths below are `tinyinference_llm::...` (crate `tinyinference-llm`), not `tinyagents_harness::...`.
 
 ## Offline by default
 
 The default build is offline at run time: no provider call happens unless you
 make one. Two chat models are available out of the box —
-`tinyinference::providers::MockModel` (deterministic, network-free, for tests
-and examples) and `tinyinference::providers::openai::OpenAiModel` (the hosted
+`tinyinference_llm::providers::MockModel` (deterministic, network-free, for tests
+and examples) and `tinyinference_llm::providers::openai::OpenAiModel` (the hosted
 OpenAI adapter, always compiled in since `tinyagents-harness` depends on it
 unconditionally).
 
@@ -28,7 +28,7 @@ adapters.
 
 ## Provider kinds and specs
 
-`ProviderKind` (in `tinyinference::providers`) enumerates the provider
+`ProviderKind` (in `tinyinference_llm::providers`) enumerates the provider
 families a factory can select between, and `ProviderSpec` is the portable
 configuration bound to a name.
 
@@ -53,7 +53,7 @@ for an endpoint that implements the OpenAI Chat Completions protocol but does
 not need a named preset — supply your own base URL, model, and key env.
 
 ```rust
-use tinyinference::providers::{ProviderKind, ProviderSpec};
+use tinyinference_llm::providers::{ProviderKind, ProviderSpec};
 
 let spec = ProviderSpec::for_kind(ProviderKind::Groq)
     .with_model("llama-3.3-70b-versatile");
@@ -93,8 +93,8 @@ OpenAI-backed examples (`openai_chat`, `openai_tools`, `openai_structured`,
 ```rust
 use tinyagents_harness::Result;
 use tinyagents_harness::runtime::AgentHarness;
-use tinyinference::message::Message;
-use tinyinference::providers::openai::OpenAiModel;
+use tinyinference_llm::message::Message;
+use tinyinference_llm::providers::openai::OpenAiModel;
 
 let model = OpenAiModel::from_env()?;
 
@@ -138,7 +138,7 @@ base URL, and default model. Each hosted-provider constructor takes the API
 key:
 
 ```rust
-use tinyinference::providers::openai::OpenAiModel;
+use tinyinference_llm::providers::openai::OpenAiModel;
 
 let anthropic  = OpenAiModel::anthropic(std::env::var("ANTHROPIC_API_KEY")?);
 let deepseek   = OpenAiModel::deepseek(std::env::var("DEEPSEEK_API_KEY")?);
@@ -167,8 +167,8 @@ To drive the choice from configuration, build a spec and construct the model
 from it:
 
 ```rust
-use tinyinference::providers::{ProviderKind, ProviderSpec};
-use tinyinference::providers::openai::OpenAiModel;
+use tinyinference_llm::providers::{ProviderKind, ProviderSpec};
+use tinyinference_llm::providers::openai::OpenAiModel;
 
 let spec = ProviderSpec::for_kind(ProviderKind::Mistral)
     .with_model("mistral-small-latest");
@@ -187,7 +187,7 @@ Start Ollama with its OpenAI-compatible endpoint at
 `http://localhost:11434/v1`, then:
 
 ```rust
-use tinyinference::providers::openai::OpenAiModel;
+use tinyinference_llm::providers::openai::OpenAiModel;
 
 let model = OpenAiModel::ollama().with_model("llama3.2");
 ```
