@@ -6,8 +6,8 @@ The harness keeps model calls behind a provider-neutral trait
 usage, streaming chunks, and errors back into TinyAgents types, so the rest of
 the harness never sees provider-specific shapes.
 
-Model providers live in `tinyinference`, a vendored crate that
-`tinyagents-harness` depends on (`vendor/tinyinference/crates/tinyinference`).
+Model providers live in the `tinyinference-llm` crate of `tinyinference`, a vendored crate that
+`tinyagents-harness` depends on (`vendor/tinyinference/crates/tinyinference-llm`).
 Import paths below are `tinyinference_llm::...` (crate `tinyinference-llm`), not `tinyagents_harness::...`.
 
 ## Offline by default
