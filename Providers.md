@@ -219,8 +219,8 @@ OpenAI, `claude` → Anthropic, `deepseek` → DeepSeek, `grok` → xAI,
 `mistral`/`mixtral` → Mistral).
 
 Prefer explicit `ProviderSpec` values in application code. Inference is
-convenient for configuration files, examples, and `.rag` blueprints where the
-model string is the only user input.
+convenient for configuration files and examples where the model string is the
+only user input.
 
 ## Capability profiles and the model registry
 

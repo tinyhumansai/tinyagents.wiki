@@ -170,8 +170,7 @@ Supporting paths:
 
 ## Next steps
 
-- [Examples](Examples) — work through the runnable examples, including the
-  `.rag` blueprint demos.
+- [Examples](Examples) — work through the runnable examples.
 - [Architecture](Architecture) — how the crates compose end to end.
 - [Harness](Harness) and [Graph Runtime](Graph-Runtime) — the two crates most
   applications start with.

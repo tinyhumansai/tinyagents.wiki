@@ -24,7 +24,7 @@ helpers for tests. See [Architecture](Architecture) for how they depend on each 
 | Usage & cost | Token accounting and pricing roll-ups across the run tree | [Harness](Harness#usage-and-cost-cost) |
 | Limits, retry, failover | Fail-closed caps, backoff, reason-aware failover, rate limiting | [Harness](Harness#limits-retry-fallback-limits-retry) |
 | Response & prompt cache | Local response cache + provider prompt/KV-cache layout | [Harness](Harness#cache-cache) |
-| Memory & embeddings | Thread memory, vector stores, retrievers | [Harness](Harness#memory-memory) |
+| Memory & retrieval | Host-supplied `AgentMemory`, the `Retriever` contract, embeddings via `tinyinference-embeddings` | [Harness](Harness#memory-and-history) |
 | Sub-agents (agents as tools) | `tinyagents-orchestration`: `SubagentDriver`, spawn admission, job registry, completion routing | [Harness](Harness#sub-agents) |
 | Steering | Typed runtime control (pause/resume/redirect, opt-in `SwitchModel`) of a running agent | [Harness](Harness#steering-steering) |
 | Summarization | Context-window-aware transcript compaction | [Harness](Harness#summarization-summarization) |
@@ -60,16 +60,9 @@ helpers for tests. See [Architecture](Architecture) for how they depend on each 
 | Capability | What it does | Where |
 | --- | --- | --- |
 | Component identity | `ComponentId`/`ComponentKind`/`ComponentMetadata` describe capabilities | [Registry](Registry#component-identity-component) |
-| Capability registry | Register/resolve models, tools, graphs, agents by name | [Registry](Registry#the-capability-registry-capability) |
-| Bind `.rag` by name | Validate agent-authored `.rag` source against registered capabilities before it runs | [Registry](Registry#binding-rag-capabilities-by-name) |
+| Capability registry | Register/resolve models, tools, agent definitions, capability bundles by name | [Registry](Registry#the-capability-registry-capability) |
 | Model catalog | Offline pricing, context windows, capability facts | [Registry](Registry#the-model-catalog-catalog) |
 | Model router | Declarative workload tiers mapped onto registered models with fallback chains | [Registry](Registry) |
-
-## Expressive language `.rag`
-
-| Capability | What it does | Where |
-| --- | --- | --- |
-| `.rag` blueprints (removed from `main`) | Historical: declarative workflow source; the language crate is no longer in the workspace | [Expressive Language (.rag)](Expressive-Language-RAG) |
 
 ## Providers — model backends at the leaves
 

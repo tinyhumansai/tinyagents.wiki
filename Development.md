@@ -189,7 +189,7 @@ repository, not a fork):
 ### Commits
 
 Use concise, imperative commit subjects (for example, `Add graph route
-validation tests` or `Document expressive language safety boundary`). Make
+validation tests` or `Document registry alias diagnostics`). Make
 small, focused commits: each should cover one logical change, build
 independently, and avoid mixing formatting, refactors, and behavior changes
 unless they are inseparable.

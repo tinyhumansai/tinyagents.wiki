@@ -7,15 +7,17 @@ does not depend on the graph runtime — you can run a harness agent on its own,
 without building a graph.
 
 Message, model-request/response, provider, and embedding types are not owned
-by this crate. They live in the vendored `tinyinference` crate
-(`vendor/tinyinference/crates/tinyinference/`) and are used directly as
-`tinyinference::message::Message`, `tinyinference::model::ModelRequest`, and so
-on — `tinyagents-harness` is not a facade over them, it depends on them.
+by this crate. They live in the vendored `tinyinference` workspace
+(`vendor/tinyinference/crates/`): chat types in `tinyinference-llm` and
+embeddings in `tinyinference-embeddings`. They are used directly as
+`tinyinference_llm::message::Message`, `tinyinference_llm::model::ModelRequest`,
+and so on — `tinyagents-harness` is not a facade over them, it depends on them.
 
 Cargo features (`crates/tinyagents-harness/Cargo.toml`): `claude-code` and
 `langfuse` are on by default. Opt-in: `sqlite` (bundled SQLite via `rusqlite`),
-`storage-drivers`, `tools` (pulls in `chrono-tz` for the built-in tool set),
-`multimodal`, `png-optimize`, `media`, and `tracing`. Sub-agents, teams and
+`storage-drivers`, `builtin-tools` (pulls in `chrono-tz` for the built-in tool
+set; `tools` is a deprecated alias for it), `multimodal`, `png-optimize`,
+`media`, and `tracing` (a no-op: tracing instrumentation is always compiled in). Sub-agents, teams and
 workflows are not in this crate; they live in `tinyagents-orchestration` (see
 [Sub-agents](#sub-agents)).
 
@@ -29,7 +31,7 @@ workflows are not in this crate; they live in `tinyagents-orchestration` (see
 | `ids` | Typed `RunId`/`ThreadId`/`CallId`/… identifiers |
 | `prompt` | Prompt templates and cache-segmented `PromptBuilder` |
 | `tool` | Typed tool trait, schemas, registry |
-| `tools` (feature `tools`) | Built-in tools |
+| `tools` (feature `builtin-tools`) | Built-in tools |
 | `middleware` | before/after hooks around agent, model, tool calls |
 | `structured` | Typed/JSON-schema response extraction |
 | `stream` | Harness-level streaming (`StreamSink`, `StreamMode`) |
@@ -51,8 +53,13 @@ workflows are not in this crate; they live in `tinyagents-orchestration` (see
 | `token_estimation` | Cheap token-count estimates |
 | `model_registry` | `ModelRegistry`, name-based model selection |
 | `testkit` | Fakes, recorders, trajectory assertions |
-| `multimodal` (feature `multimodal`) | Image/data-URI content helpers |
+| `multimodal` (feature `multimodal`) | Attachment-marker resolution into model-readable bytes |
 | `config` | Shared config types |
+| `capability` | `Capability` bundles (instructions, toolset, middleware, model defaults) composed as one unit |
+| `retriever` | Provider-neutral `Retriever` contract for injecting ranked context |
+| `providers` | Claude Code CLI / Agent SDK model adapters, behind the on-by-default `claude-code` feature |
+| `media` (feature `media`) | Image and video generation tools |
+| `title` | Helpers for generating and validating conversation thread titles |
 | `terminal` | Typed `TerminalOutcome` (why a run ended) |
 | `error` | `TinyAgentsError`, `Result` |
 
@@ -102,7 +109,7 @@ without the loop itself sleeping, which keeps tests deterministic.
 
 ## Provider-neutral model calls
 
-Model invocation goes through `tinyinference::model::ChatModel<State>`, with
+Model invocation goes through `tinyinference_llm::model::ChatModel<State>`, with
 `invoke` (unary) and `stream` (incremental). A call is a `ModelRequest`,
 answered by a `ModelResponse` carrying the assistant message, `Usage`, finish
 reason, and a `ResolvedModel` recording which provider/model actually served
@@ -110,8 +117,8 @@ the call. `tinyagents_harness::model_registry::ModelRegistry` resolves a named
 model registration to a concrete `ChatModel` handle; `ModelSelection` and
 `ResolvedModelBinding` record what was chosen and why.
 
-`tinyinference::providers` holds the adapters: `MockModel` for offline tests,
-and `OpenAiModel`, which speaks the OpenAI Chat Completions wire format and
+`tinyinference_llm::providers` holds the adapters: `MockModel` for offline
+tests, and `providers::openai::OpenAiModel`, which speaks the OpenAI Chat Completions wire format and
 also serves every OpenAI-compatible endpoint through preset constructors
 (`deepseek`, `anthropic`, `groq`, `xai`, `openrouter`, `together`, `mistral`,
 `ollama`, plus `compatible(base_url, model)` for anything else). See
@@ -119,12 +126,14 @@ also serves every OpenAI-compatible endpoint through preset constructors
 
 ## Typed tools (`tool`)
 
-Tools implement `tinyagents_harness::tool::Tool<State>` with `name`,
-`description`, `schema() -> ToolSchema`, and an async
-`call(state, ctx, call) -> Result<ToolResult>`. `ToolCall` (from
-`tinyinference::tool`) carries an id, name, and JSON arguments; `ToolResult` is
-built with `ToolResult::text(...)` / `ToolResult::error(...)`. `ToolRegistry`
-keys tools by name and is consulted by the loop when the model requests one.
+Tools implement the shared `tinytools::Tool` trait (the harness depends on it
+rather than defining its own) with `name`, `description`,
+`parameters_schema() -> serde_json::Value`, and an async
+`execute(args) -> anyhow::Result<ToolResult>` (plus `execute_with_context`
+and an optional `policy()`). `ToolCall` (from `tinyinference_llm::tool`)
+carries an id, name, and JSON arguments; `tinytools::ToolResult` is built with
+`ToolResult::success(...)` / `ToolResult::error(...)`. The harness's
+`tool::ToolRegistry` registers `Arc<dyn tinytools::Tool>` and keys tools by name and is consulted by the loop when the model requests one.
 
 An entire agent can be exposed as a tool — see [Sub-agents](#sub-agents).
 
@@ -144,7 +153,9 @@ are **off by default** (`RunLimits::max_nested_depth` is `0`); opt in with
 `before_tool`/`on_tool_delta`/`after_tool`, and `on_error`. They run through a
 `MiddlewareStack` (`before_*` in registration order, `after_*` in reverse).
 Built-ins under `middleware::library` include logging, message trimming,
-context compression, prompt-cache guarding, and usage accounting middleware.
+context compression, prompt-cache guarding, and usage accounting middleware,
+alongside the resilience, tool-policy, budget, and memory-protocol middleware
+in `middleware::library`.
 
 ## Structured output (`structured`)
 
@@ -165,17 +176,17 @@ agent-loop methods surface model deltas as the loop runs.
 
 ## Usage and cost (`cost`)
 
-`Usage` (from `tinyinference::usage`) records input/output tokens, cached-token
+`Usage` (from `tinyinference_llm::usage`) records input/output tokens, cached-token
 bookkeeping, and reasoning tokens when a provider reports them. The loop folds
 each call's `Usage` into the `AgentRun`. `cost::estimate_cost(pricing, usage)`
-turns a `tinyagents_registry::ModelPricing` and `Usage` into `CostTotals`.
+turns a `tinyagents_harness::cost::ModelPricing` and `Usage` into `CostTotals`.
 Because a sub-agent call executes through the parent's `RunContext`, child
 usage and cost roll up into the parent's totals.
 
 ## Limits, retry, fallback (`limits`, `retry`)
 
 `RunLimits` (`with_max_model_calls`, `with_max_tool_calls`,
-`with_max_wall_clock_ms`, `with_max_retries_per_call`, `with_max_concurrency`,
+`with_max_wall_clock_ms`, `with_max_retries_per_call`, `with_max_tool_concurrency`,
 `with_max_depth`) is enforced fail-closed. Reaching a cap returns
 `TinyAgentsError::LimitExceeded`; the deadline returns
 `TinyAgentsError::Timeout`. `max_depth` bounds how deep nested sub-agents may
@@ -224,13 +235,23 @@ Two distinct ideas:
   and nested harness calls so a provider's prompt cache sees one logical
   conversation.
 
-## Memory (`memory`)
+## Memory and history
 
-`memory` owns conversation continuity: the `ChatHistory` trait
-(`InMemoryChatHistory`, `StoreChatHistory<S>`) and `ShortTermMemory<H>`, loaded
-before a loop and saved after. Embedding-based retrieval
-(`tinyinference::embeddings`: `EmbeddingModel`, `VectorStore`, `Retriever`,
-`cosine_similarity`) lives in `tinyinference`, not in this crate.
+The harness has no `memory` module and no chat-history type. Long-term
+memory is a host capability: a host implements `host::AgentMemory` (`recall`,
+`remember`, `thread_summary`) and supplies it as `HostCapabilities::memory`
+(an `Option`; `None` means the deployment has no memory store).
+`host::InMemoryAgentMemory` is the bundled in-memory implementation. The
+runtime injects recalled items as the host returned them and does not
+re-rank or re-filter them. The event stream has `MemoryLoaded` and
+`MemorySaved` events, and `middleware::library` ships
+`MemoryProtocolMiddleware`, which enforces a read-index, write, update-index
+cycle over the host's memory tools. Durable conversation history lives in
+`tinyagents-session` (transcripts and the run ledger), not in the harness.
+
+Retrieval is a separate seam: `retriever::Retriever` is the harness contract,
+while `EmbeddingModel`, `VectorStore` and `cosine_similarity` live in the
+`tinyinference-embeddings` crate (`tinyinference_embeddings`).
 
 ## Sub-agents
 
@@ -357,7 +378,7 @@ reuses the same transport for graph runs (see [Graph Runtime](Graph-Runtime)).
 
 ## Prompt templates (`prompt`)
 
-`PromptTemplate` renders `{{var}}` substitutions with a `TemplateRole`, and
+`PromptTemplate` renders `{name}` substitutions (`{{` and `}}` escape literal braces) with a `TemplateRole`, and
 `MessagesTemplate` renders an ordered multi-message conversation.
 `PromptBuilder` assembles a request out of named, ordered segments —
 `push_system`, `push_tools_segment`, `push_instructions`, `push_history`,
@@ -399,8 +420,8 @@ A `WorkspaceDescriptor` (root, trusted roots, `policy_id`, `SandboxMode`)
 tells a tool which paths it may touch; `RunContext::with_workspace(descriptor)`
 threads it into every tool call context. `WorkspaceIsolation` providers
 prepare and tear down per-agent environments (`SharedRootWorkspace` is the
-built-in). `WorkspaceDescriptor::enforce(path, &events)` is a fail-closed
-lexical gate: an out-of-root path emits `WorkspaceViolation` and returns
+built-in). `workspace::enforce_workspace_path(&descriptor, path, &events)` is a
+fail-closed gate: an out-of-root path emits `WorkspaceViolation` and returns
 `TinyAgentsError::Validation`.
 
 ## Tool policy enforcement

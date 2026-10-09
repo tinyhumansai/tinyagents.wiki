@@ -98,7 +98,7 @@ It receives a **clone** of the committed state and a per-task `NodeContext`:
   resume payload when an interrupted node is re-run (see [interrupts](#interrupts-and-resume)).
 - `fork: Option<ForkId>` — the branch identity (`ForkId { branch_index, node }`)
   when this node runs as one fork of a concurrent superstep, `None` otherwise.
-- `send_arg: Option<serde_json::Value>` — the per-invocation payload when this
+- `send_arg: Option<Arc<serde_json::Value>>` — the per-invocation payload when this
   activation was scheduled by a `Send` packet or seeded through a `GraphInput`,
   how map-reduce / fan-out branches receive data that differs from shared state.
 - `root_run_id`, `recursion_frames`, and `child_runs` — nested-run context: the
@@ -247,7 +247,7 @@ interrupt persists a checkpoint whose pending nodes are that branch and every
 later active node); and because branches never share mutable state,
 concurrency is data-race free.
 
-`tinyagents_tinyagents_graph::parallel::map_reduce` is a standalone "run N items concurrently and
+`tinyagents_graph::parallel::map_reduce` is a standalone "run N items concurrently and
 reduce" helper (independent of the executor) returning a `ParallelOutcome<T>` in
 input order with a `FailurePolicy`, plus `ParallelOptions` controls
 `with_item_timeout` / `with_total_timeout` (`TinyAgentsError::Timeout`) /
@@ -299,11 +299,11 @@ The `Checkpointer<State>` trait (`put` / `get` / `list`, plus the derived
 `get_tuple`) abstracts storage. Three backends ship: `InMemoryCheckpointer`
 (tests and single-process runs), `FileCheckpointer` (JSON records on disk),
 and `SqliteCheckpointer` (durable SQLite storage, behind the `sqlite`
-feature).
+feature). With the `storage-drivers` feature, `DriverCheckpointer` stores checkpoints on any tinystoragedrivers backend the host opened.
 
 Attach one with `with_checkpointer(...)`. `with_durability(DurabilityMode)` tunes
 *when* boundaries persist: `Sync` (default — durable before the next step runs),
-`Async` (intent to move persistence off the critical path; currently sync), or
+`Async` (the boundary write runs on a background task while the next step executes; a write error fails the run at the next boundary that observes it, and the final and interrupt checkpoints are always written synchronously), or
 `Exit` (only the final/interrupt checkpoint, trading granularity for fewer
 writes). A `CheckpointConfig { thread_id, checkpoint_id, namespace }` addresses a
 checkpoint (`None` id = latest). Because every boundary is a parent-linked
@@ -453,7 +453,7 @@ full treatment.
 Attach a `GraphEventSink` with `with_event_sink(...)` to observe execution. The
 executor emits low-level `GraphEvent`s (`StepStarted` / `StepCompleted`,
 `TaskScheduled`, `NodeStarted` / `NodeCompleted` / `NodeFailed`, `StateUpdated`,
-`RouteSelected`, `CheckpointSaved`, `InterruptEmitted`). `NoopSink` discards
+`RouteSelected`, `CheckpointSaved`, `InterruptEmitted`, among others such as `RunStarted` / `RunCompleted`, `NodeRetryScheduled`, `SubgraphStarted` / `SubgraphCompleted`). `NoopSink` discards
 them; `CollectingSink` buffers them for assertions in tests.
 
 `StreamMode` mirrors LangGraph's high-level projections (`Values`, `Updates`,
@@ -492,12 +492,10 @@ A `ValidationReport` (`ok`, `errors`, `warnings`) is computed over the topology:
 are non-fatal observations (unreachable / dead-end nodes). A compiled graph's
 report is already clean; a builder-stage topology may surface in-progress issues.
 
-Extract one with `CompiledGraph::topology()` or `GraphBuilder::topology()`, or
-from a `.rag` `Blueprint` via `blueprint_to_topology`. Render it with
-`to_json` / `from_json` (round-trippable JSON for snapshots and tooling),
-`to_mermaid` (a Mermaid diagram for docs and UIs), or `blueprint_to_json` /
-`blueprint_to_mermaid` straight from a blueprint. This makes a graph — whether
-hand-written or built from a `.rag` file — inspectable before it runs.
+Extract one with `CompiledGraph::topology()` or `GraphBuilder::topology()`.
+Render it with `to_json` / `from_json` (round-trippable JSON for snapshots and
+tooling) or `to_mermaid` (a Mermaid diagram for docs and UIs). This makes a
+graph inspectable before it runs.
 
 ## Testkit (`tinyagents_graph::testkit`)
 
@@ -509,10 +507,11 @@ fluent `assert_graph(...)` builder returns `GraphAssertions` over a `GraphRun`;
 `run_recorded` plus `GraphEventRecorder` / `StreamCollector` capture the event
 stream for ordering and content assertions.
 
-`tinyagents_tinyagents_graph::testkit::conformance` adds reusable storage contracts certifying
+`tinyagents_graph::testkit::conformance` adds reusable storage contracts certifying
 durable backends interchangeable: `checkpointer_contract` / `taskstore_contract`
 (single-threaded), the `*_concurrent_contract(Arc<_>)` pair, and
-`taskstore_replay_contract(reopen)` (state survives re-opening).
+`taskstore_replay_contract(reopen)` (state survives re-opening), plus
+`checkpointer_writes_contract` and `checkpointer_lineage_contract`.
 
 ## The harness boundary
 
@@ -526,14 +525,12 @@ topology stay explicit and inspectable.
 Reach for the graph runtime when a workflow needs explicit state transitions,
 branch routing, guarded loops, checkpointing/resume, inspectable topology,
 deterministic tests around model calls, sub-agent orchestration, or human review
-points. For a single model call, use the [Harness](Harness.md) directly. A
-`.rag` blueprint (see [Expressive Language](Expressive-Language-RAG.md)) lowers
-into these same graph types.
+points. For a single model call, use the [Harness](Harness.md) directly.
 
 ## See also
 
 - [Architecture](Architecture.md) — the crates and how they compose.
-- [Registry](Registry.md) — names that `.rag` binds, including graphs.
+- [Registry](Registry.md) — the named capability catalog; `Graph` entries are name-only descriptors.
 - [Harness](Harness.md) — sub-agents as tools, the counterpart to sub-agent nodes.
 - [Goals and Todos](Goals-and-Todos.md) — per-thread goal + task-board primitives.
 - Module spec: `docs/modules/graph/README.md` and its sub-pages.

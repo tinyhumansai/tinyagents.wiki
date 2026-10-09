@@ -91,8 +91,6 @@ Modules
 - [Goals and Todos](Goals-and-Todos) — durable goals and the per-thread todo list
   built on the graph runtime.
 - [Registry](Registry) — named capability catalog.
-- [Expressive Language (.rag)](Expressive-Language-RAG) — historical; the
-  `.rag` language crate is no longer on `main`.
 
 Providers and contributing
 
