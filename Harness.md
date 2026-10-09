@@ -12,10 +12,12 @@ by this crate. They live in the vendored `tinyinference` crate
 `tinyinference::message::Message`, `tinyinference::model::ModelRequest`, and so
 on — `tinyagents-harness` is not a facade over them, it depends on them.
 
-Cargo features (`crates/tinyagents-harness/Cargo.toml`, none on by default):
-`sqlite` (bundled SQLite via `rusqlite`), `tools` (pulls in `chrono-tz` for the
-built-in tool set), `multimodal` (`base64` + `flate2` for image/data-URI
-content), `tracing`.
+Cargo features (`crates/tinyagents-harness/Cargo.toml`): `claude-code` and
+`langfuse` are on by default. Opt-in: `sqlite` (bundled SQLite via `rusqlite`),
+`storage-drivers`, `tools` (pulls in `chrono-tz` for the built-in tool set),
+`multimodal`, `png-optimize`, `media`, and `tracing`. Sub-agents, teams and
+workflows are not in this crate; they live in `tinyagents-orchestration` (see
+[Sub-agents](#sub-agents)).
 
 ## Module map
 
@@ -27,19 +29,16 @@ content), `tracing`.
 | `ids` | Typed `RunId`/`ThreadId`/`CallId`/… identifiers |
 | `prompt` | Prompt templates and cache-segmented `PromptBuilder` |
 | `tool` | Typed tool trait, schemas, registry |
-| `tool_calling` | Provider tool-call dialect parsing |
 | `tools` (feature `tools`) | Built-in tools |
 | `middleware` | before/after hooks around agent, model, tool calls |
 | `structured` | Typed/JSON-schema response extraction |
 | `stream` | Harness-level streaming (`StreamSink`, `StreamMode`) |
 | `cost` | Pricing and cost roll-ups (`CostTotals`) |
-| `limits` / `retry` | Caps, timeouts, backoff, fallback, rate limiting |
+| `limits` / `retry` | Caps, timeouts, backoff, reason-aware failover, rate limiting |
 | `cache` | Local response cache and prompt-cache layout |
-| `memory` | Short-term thread memory / chat history |
 | `store` | Pluggable persistence backends |
 | `events` | Typed event stream and run status |
 | `observability` | Durable journals, status stores, sinks, latency metrics, Langfuse export |
-| `subagent` | Wrapping an agent as a tool for another agent |
 | `steering` | Typed runtime control of a running agent |
 | `summarization` | Context-window-aware transcript compaction |
 | `cancel` | Cooperative `CancellationToken` |
@@ -47,13 +46,14 @@ content), `tracing`.
 | `artifacts` | Tool-produced artifact tracking |
 | `handoff` | Cross-run handoff records |
 | `host` | Host-provided runtime hooks |
-| `no_progress` | Detection of stalled/repeating loops |
+| `no_progress` | Staged detection of stalled/repeating loops |
 | `run_queue` | `RunQueue`/`QueueLane` scheduling primitives |
 | `token_estimation` | Cheap token-count estimates |
 | `model_registry` | `ModelRegistry`, name-based model selection |
 | `testkit` | Fakes, recorders, trajectory assertions |
 | `multimodal` (feature `multimodal`) | Image/data-URI content helpers |
 | `config` | Shared config types |
+| `terminal` | Typed `TerminalOutcome` (why a run ended) |
 | `error` | `TinyAgentsError`, `Result` |
 
 ## The agent loop (`agent_loop`)
@@ -128,6 +128,15 @@ keys tools by name and is consulted by the loop when the model requests one.
 
 An entire agent can be exposed as a tool — see [Sub-agents](#sub-agents).
 
+A tool can also call another tool through the harness with
+`ToolExecutionContext::call_tool`; the nested call goes through the same
+admission and execution path as a model-issued call (allow-list, argument
+validation, timeouts, run budget), and never defers its parent. Nested calls
+are **off by default** (`RunLimits::max_nested_depth` is `0`); opt in with
+`RunLimits::with_max_nested_depth`. A middleware that enforces policy only in
+`before_tool` must also implement `check_nested_tool` to bind nested calls. See
+[`tool/README.md`](https://github.com/tinyhumansai/tinyagents/blob/main/crates/tinyagents-harness/src/tool/README.md).
+
 ## Middleware (`middleware`)
 
 `Middleware<State, Ctx>` exposes hooks the loop calls into:
@@ -174,7 +183,11 @@ recurse — exceeding it fails with `TinyAgentsError::SubAgentDepth`.
 
 `retry` provides `RetryPolicy` (attempts, backoff, multiplier, jitter), an
 `is_retryable(err)` classifier, `FallbackPolicy` (an ordered model fallback
-chain), and a token-bucket `RateLimiter`.
+chain), and a token-bucket `RateLimiter`. Failover is decided **by reason**:
+`FailoverReason::classify` names why a call failed and `decide` chooses
+retry-same, fall back, or surface (for example an auth error falls back at
+once rather than retrying). See
+[`retry/README.md`](https://github.com/tinyhumansai/tinyagents/blob/main/crates/tinyagents-harness/src/retry/README.md).
 
 Bound per-tool timeouts by installing `ToolTimeoutSettings` on the harness:
 
@@ -221,28 +234,48 @@ before a loop and saved after. Embedding-based retrieval
 
 ## Sub-agents
 
-A `SubAgent<State, Ctx>` (`subagent::types::SubAgent`) wraps an
-`Arc<AgentHarness>` plus a stable `name`, `description`, and optional
-`system_prompt`:
+Sub-agents live in the **`tinyagents-orchestration`** crate
+(`tinyagents_orchestration::subagent`), not in the harness; the harness
+provides the primitives they compose (run contexts, depth limits, steering,
+events). See the
+[orchestration README](https://github.com/tinyhumansai/tinyagents/blob/main/crates/tinyagents-orchestration/src/README.md) and the
+[subagent README](https://github.com/tinyhumansai/tinyagents/blob/main/crates/tinyagents-orchestration/src/subagent/README.md).
 
-- `SubAgent::invoke` / `invoke_with_events` run a fresh child loop.
-- `SubAgent::invoke_in_parent(state, ctx_data, parent, input)` threads the
-  live parent `RunContext`, so the child runs at `parent.depth() + 1` and its
-  events and usage surface on the parent's stream.
-- `SubAgentTool` adapts a sub-agent into a `Tool`, so a parent model calls an
-  entire agent the way it calls any other tool. The child input is read from
-  the `SUBAGENT_INPUT_FIELD` (`"input"`) argument. Depth is fixed at
-  construction (`with_parent_depth`) because `Tool::call` has no live parent
-  context.
-- If a sub-agent invoked through `SubAgentTool` hits a child run limit, the
-  tool returns an error `ToolResult` telling the parent it hit its limit,
-  rather than mistaking a partial answer for a complete one.
-- `SubAgentSession` keeps the same sub-agent alive across turns, accumulating
-  a transcript for reuse (for example human-in-the-loop follow-up).
+- `SubAgent<State, Ctx>` wraps an `AgentHarness` as a child run with inherited
+  lineage, cancellation, events, host authority and recursion limits.
+  `invoke_in_parent` threads the live parent `RunContext`, so the child runs at
+  `parent.depth() + 1` and its usage and cost roll up to the parent.
+- `SubAgentTool` adapts a sub-agent into a `Tool`. Delegation is background by
+  default: the tool returns a stable job id immediately, and `mode: "inline"`
+  waits for the child's result in the same call.
+- `SubAgentJobRegistry` records queued, running, completed, failed and
+  cancelled jobs; it is backed by `tinyagents_tasks::DetachedTaskRegistry`.
+  `SubAgentJobsTool` and `SubAgentMessageTool` query jobs and send messages to
+  live children.
+- `SubAgentSession` keeps one child and its transcript alive across turns.
+- `SpawnPolicy` / `SpawnAdmission` bound fan-out (per-parent live cap, per-root
+  total budget, target allowlist) with atomic reservation.
+- `SubagentDriver` is the **single engine for an agent step**: it coordinates
+  durable resume, preparation, execution, pause and terminal persistence
+  through host-supplied `SubagentPlanner` / `SubagentExecutor` /
+  `SubagentPersistence` seams. Team members
+  (`teams::run_member_graph` / `run_member_graph_with`) and workflow agent
+  children (`WorkflowEngine::with_step_config`) run through it via
+  `subagent::run_agent_step`, so they get the same spawn admission,
+  `SubAgentPolicy` (timeout/retry/budget), `ResultPolicy`, `SubagentRole` and
+  typed `SubagentOutcomeKind`.
+- A finished child can be pushed to its parent through the durable
+  `CompletionRouter` from `tinyagents-tasks`
+  (`SubagentDriver::with_completion_router`).
 
-The graph equivalent is `tinyagents_graph::subagent_node` (`SubAgentNode`),
-where a graph node embeds another compiled graph instead of a plain harness
-agent. See the `orchestrator_subagents` example.
+> **Deprecated: graph sub-agent nodes.** `tinyagents_graph::SubAgentNode` and
+> `subagent_node` (a graph node that embeds a harness agent) are
+> `#[deprecated(note = "use tinyagents_orchestration SubagentDriver")]`; graph
+> cannot depend on orchestration, so the node does not adapt the driver. Use
+> `SubagentDriver` for new work. See
+> [Graph Runtime](Graph-Runtime#sub-agent-nodes-tinyagents_graphsubagent_node).
+> The `orchestrator_subagents` example lives in
+> `crates/tinyagents-orchestration/examples/`.
 
 ## Steering (`steering`)
 
@@ -255,7 +288,9 @@ call). A `SteeringPolicy` allowlist checks each command's
 `SteeringCommandKind` (`SteeringPolicy::new` permits nothing by default;
 `allow_all` is for tests); a disallowed command is rejected with
 `TinyAgentsError::Steering`. Applying a batch yields a `SteeringOutcome`
-(`Continue` / `Pause` / `Cancel`).
+(`Continue` / `Pause` / `Cancel`). `SwitchModel { model }` changes the model
+mid-run; it is not part of `SteeringPolicy::allow_all` and needs an explicit
+opt-in (`allow_all_with_model_switch` or `allow(SteeringCommandKind::SwitchModel)`).
 
 ## Summarization (`summarization`)
 
@@ -284,6 +319,18 @@ stream offset, timestamp). `HarnessEventJournal` (`InMemoryEventJournal`,
 `FanOutSink` (multiplex), `RedactingSink` (scrub sensitive fields),
 `JournalSink` (write through to a journal), `JsonlSink` (append JSONL).
 `AgentLatencyMetrics::from_record(...)` summarizes a run's timing.
+
+Two additions to the event stream: `TurnStarted` / `TurnCompleted` bracket each
+model turn and `MessageAppended` mirrors the working transcript, so a consumer
+can rebuild it from events alone; and a running tool reports live progress
+through `ToolRunContext::report_progress`, which the loop emits as
+`ToolProgressDetail` (wire kind `tool.progress`; the older `ToolProgress`
+variant is kept but no longer emitted). Run boundary events carry a typed
+`TerminalOutcome` (`terminal` module: a `TerminalReason` such as `Completed`,
+`Timeout`, `Cancelled`, `Halted` or `ProviderFailed`, plus a `TerminalClass`)
+instead of only a free-form string. See
+[`events/README.md`](https://github.com/tinyhumansai/tinyagents/blob/main/crates/tinyagents-harness/src/events/README.md).
+
 
 Export observations to Langfuse:
 
@@ -325,6 +372,16 @@ by the prompt-cache layout in `cache`.
 assertion helper (`from_events(...).assert_tool_called(...)`,
 `assert_model_called_times(n)`, `assert_order(&[...])`, `assert_completed()`)
 make loop behavior deterministically testable.
+
+## Loop detection (`no_progress`)
+
+A stuck turn is caught in stages rather than by a single cap. Repeated
+identical failures escalate through an ordered ladder: keep going, **nudge**
+the model to change approach, then **halt**. Repeated *successful* no-op calls
+(or a short repeating cycle) escalate too: the first threshold **warns**, a
+call that keeps repeating is **blocked** before it executes, and a second block
+of the same call **halts**. See
+[`no_progress/README.md`](https://github.com/tinyhumansai/tinyagents/blob/main/crates/tinyagents-harness/src/no_progress/README.md).
 
 ## Unknown-tool recovery
 

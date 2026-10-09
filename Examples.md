@@ -114,6 +114,9 @@ against the same wire-format assumptions the OpenAI provider makes.
 
 ## `orchestrator_subagents` (needs `OPENAI_API_KEY`)
 
+This example now lives in the orchestration package, not the integration-tests
+package: `cargo run -p tinyagents-orchestration --example orchestrator_subagents`.
+
 An orchestrator that decides at runtime which sub-agents to call, resolving
 them by name from a `CapabilityRegistry`. Three specialist sub-agents
 (`researcher`, `coder`, `summarizer`) — each an `OpenAiModel` with a distinct
@@ -254,9 +257,9 @@ emit `workspace.prepared` and `workspace.cleanup`.
 Gate tool exposure and execution: sandboxed tools require a sandboxed
 workspace, approval-gated tools require an explicit grant, and oversized
 results are truncated. *(See
-`crates/tinyagents-harness/src/middleware/library/test.rs`,
+`crates/tinyagents-harness/src/middleware/library/mod_tests.rs`,
 `tool_policy_requires_sandbox_for_sandboxed_tool`,
-`tool_policy_truncates_oversized_results`.)*
+`tool_policy_truncates_oversized_results_without_losing_result_flags`.)*
 
 ```rust
 use tinyagents_harness::middleware::ToolPolicyMiddleware;
@@ -274,7 +277,7 @@ is truncated in place with a note attached.
 
 `inheriting` composes a parent allow/deny list with a child's so a sub-agent
 can only narrow, never widen, the tools exposed to it. *(See
-`crates/tinyagents-harness/src/middleware/library/test.rs`,
+`crates/tinyagents-harness/src/middleware/library/mod_tests.rs`,
 `contextual_selection_inheriting_narrows_never_widens`.)*
 
 ```rust
@@ -296,7 +299,7 @@ model call.
 
 Request a control outcome from middleware; the loop honors it at the
 checkpoint after the model call, keeping the highest-precedence request.
-*(See `crates/tinyagents-harness/src/context/test.rs`,
+*(See `crates/tinyagents-harness/src/context/mod_tests.rs`,
 `request_control_keeps_highest_precedence`.)*
 
 ```rust
@@ -314,7 +317,7 @@ ctx.request_control(MiddlewareControl::StopWithFinal("stopped".into()));
 
 Preflight reserves against estimated input tokens (blocking oversized calls)
 and reconciles against actual usage; a separate cap bounds cache-read
-tokens. *(See `crates/tinyagents-harness/src/middleware/library/test.rs`,
+tokens. *(See `crates/tinyagents-harness/src/middleware/library/mod_tests.rs`,
 `budget_preflight_reserves_and_reconciles`,
 `budget_enforces_cached_input_token_limit`.)*
 
@@ -336,7 +339,7 @@ with `TinyAgentsError::LimitExceeded`.
 
 Seed a sink with a stream id so `(stream_id, offset)` re-mints identical
 event ids across restarts or replays. *(See
-`crates/tinyagents-harness/src/events/test.rs`,
+`crates/tinyagents-harness/src/events/mod_tests.rs`,
 `stream_id_prefix_makes_event_ids_stable_and_collision_free`.)*
 
 ```rust
@@ -380,11 +383,11 @@ A total timeout yields `TinyAgentsError::Timeout`; a cancelled token yields
 ### List orchestration tasks by kind and creation window
 
 The `orchestrate_list` tool filters spawned tasks by `kind` and a
-creation-time window. *(See `crates/tinyagents-graph/src/orchestration/test.rs`.)*
+creation-time window. *(See `crates/tinyagents-tasks/src/lib_tests.rs`, `list_tool_honors_created_window_and_kind`.)*
 
 ```rust
 use serde_json::json;
-use tinyagents_graph::{OrchestrationTool, OrchestrationToolKind};
+use tinyagents_tasks::{OrchestrationTool, OrchestrationToolKind};
 use tinyagents_harness::tool::Tool;
 use tinyinference::tool::ToolCall;
 
@@ -400,7 +403,7 @@ let result = list
 
 Snapshot the registry (components plus aliases) for audit or UI display, and
 run integrity diagnostics. *(See
-`crates/tinyagents-registry/src/capability/test.rs`,
+`crates/tinyagents-registry/src/capability/mod_tests.rs`,
 `snapshot_enumerates_aliases`, `diagnostics_flag_name_reused_across_kinds`.)*
 
 ```rust

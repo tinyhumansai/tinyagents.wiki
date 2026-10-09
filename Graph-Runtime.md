@@ -8,7 +8,8 @@ input. It is one of the crates covered in [Architecture](Architecture.md). A
 graph node can embed another compiled graph or a harness agent; these are
 ordinary composition features, described below under
 [Subgraphs](#subgraphs-tinyagents_graphsubgraph) and
-[Sub-agent nodes](#sub-agent-nodes-tinyagents_graphsubagent_node).
+[Sub-agent nodes](#sub-agent-nodes-tinyagents_graphsubagent_node)
+(deprecated in favour of the orchestration `SubagentDriver`).
 
 The graph runtime owns **structure and durability**. It does not call models or
 tools itself — nodes call into the [Harness](Harness.md) when they need a model,
@@ -343,20 +344,29 @@ nesting is allowed to go.
 
 ## Sub-agent nodes (`tinyagents_graph::subagent_node`)
 
+> **Deprecated.** `SubAgentNode` and `subagent_node` are marked
+> `#[deprecated(note = "use tinyagents_orchestration SubagentDriver")]`. Graph
+> cannot depend on orchestration, so the node cannot be an adapter over the
+> driver; its behaviour is unchanged. Run agent steps through
+> `tinyagents_orchestration::subagent::SubagentDriver` instead (see
+> [Harness](Harness#sub-agents)); it owns spawn admission, result policy, role
+> and the typed outcome. The section below describes the deprecated node.
+
 Where a subgraph embeds a *graph*, a `SubAgentNode` embeds a **harness agent** as
-a graph node. `subagent_node(node, registry)` lowers a `SubAgentNode<State,
-Update>` into a node handler that resolves an agent by `ComponentId` from a
-`CapabilityRegistry`, projects parent state into a `SubAgentInput` (a prompt plus
-optional structured `data`) via an `InputMapper`, runs the agent as a child run,
-and folds the `SubAgentOutput` (final `text`, parsed `structured`, child
-`UsageTotals`, and model/tool call counts) back into a parent `Update` via an
-`OutputMapper`. The agent is resolved to the object-safe `HarnessAgent` trait;
-`HarnessSubAgent` is the canonical implementor adapting a harness `SubAgent`.
+a graph node. `subagent_node(node)` lowers a `SubAgentNode<State, Update>` into a
+node handler that resolves the agent's `AgentInvoker` from the node context (a
+host-supplied `AgentInvocationBinding`; a node without one fails closed with
+`TinyAgentsError::Capability`), projects parent state into a `SubAgentInput` (a
+prompt plus optional structured `data`) via an `InputMapper`, runs the agent as
+a child run, and folds the `SubAgentOutput` (final `text`, parsed `structured`,
+child `UsageTotals`, and model/tool call counts) back into a parent `Update` via
+an `OutputMapper`.
 
 A `SubAgentPolicy` wraps each call with an optional `timeout`, a `RetryPolicy`,
 and a `SubAgentBudget` (`max_model_calls` / `max_tool_calls`, checked after the
 child returns). The child run's events fan onto the parent observer, and its
-usage rolls up onto the parent `GraphExecution` as a `ChildRun`.
+usage rolls up onto the parent `GraphExecution` as a `ChildRun`. See
+[`crates/tinyagents-graph/src/subagent_node/README.md`](https://github.com/tinyhumansai/tinyagents/blob/main/crates/tinyagents-graph/src/subagent_node/README.md).
 
 ## Nesting limits and the run tree (`tinyagents_graph::recursion`)
 
@@ -374,9 +384,20 @@ checkpoint metadata so a UI can render nested runs. The run-id counterpart read
 `ChildRun`s are reported through a `ChildRunSink` and accumulated onto the
 execution.
 
-## Orchestration tools (`tinyagents_graph::orchestration`)
+## Orchestration tools (`tinyagents_tasks`)
 
-The orchestration module exposes child-work supervision as ordinary harness
+> The task machinery moved out of the graph crate into
+> [`tinyagents-tasks`](https://github.com/tinyhumansai/tinyagents/blob/main/crates/tinyagents-tasks/src/README.md),
+> which does not depend on the graph engine. `tinyagents_graph::orchestration`
+> is now only a re-export shim (`pub use tinyagents_tasks::*`), so existing
+> `tinyagents_graph::…` paths keep compiling; prefer `tinyagents_tasks` in new
+> code. The crate owns the task types, `TaskStore` (`InMemoryTaskStore`,
+> `JsonlTaskStore`) and `TaskStoreRegistry`, `DetachedTaskRegistry`,
+> `reconcile_orphaned_tasks` and restart recovery, `SteeringRegistry` and
+> `OrchestrationTool`, the canonical subagent status mapping, and the
+> `completions` module (below).
+
+The tasks crate exposes child-work supervision as ordinary harness
 `Tool` implementations a model can call. An `OrchestrationTool` over a `TaskStore`
 (the `InMemoryTaskStore` ships by default) records and controls managed tasks.
 Each task is an `OrchestrationTaskKind` — `Graph`, `SubAgent`, `Tool`, or a
@@ -397,6 +418,25 @@ fields (`parent_run_id`, `root_run_id`, `thread_id`, `node_id`, `status`), a
 `kind` label (`"graph"`, `"sub_agent"`, `"tool"`, `"external_process"`), and an
 inclusive `created_after_ms` / `created_before_ms` window in Unix-epoch
 milliseconds (builders: `with_kind`, `created_between`).
+
+**Detached tasks and recovery.** `DetachedTaskRegistry` tracks the
+process-local, executor-only pieces of a detached task (status watch, cancel
+token, abort handle, owner, steering lookup) while the `TaskStore` stays the
+durable source of lifecycle truth. After a restart, `reconcile_orphaned_tasks`
+settles tasks left by a dead executor. `TaskStoreRegistry<K>` keeps one lazily
+opened store per host-defined scope key.
+
+**Completion routing.** The `completions` module is a durable push from a
+finished child to its parent, so the parent hears about it once even across a
+restart. `CompletionRouter` over a `CompletionStore` (`InMemoryCompletionStore`,
+`JsonlCompletionStore`) dedupes by task id, counts delivery attempts, and
+routes by `NotifyMode` (`Followup` by default, `Collect`, `HoldForNextTurn`,
+`Off`) onto the parent's queue lanes. A `CompletionFormatter`
+(`NeutralCompletionFormatter` by default) supplies the host's wording; pushes
+are at-least-once and the host acknowledges delivery. `CompletionStatus` is
+mapped to and from the one canonical `OrchestrationTaskStatus`; the full
+mapping table, with the lossy cases, is in the
+[tasks README](https://github.com/tinyhumansai/tinyagents/blob/main/crates/tinyagents-tasks/src/README.md).
 
 ## Per-thread goals and todos (`tinyagents_graph::goals`, `tinyagents_graph::todos`)
 

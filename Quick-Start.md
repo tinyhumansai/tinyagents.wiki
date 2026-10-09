@@ -30,9 +30,14 @@ Add only the crates your project actually uses:
 
 - `tinyagents-harness` — model calls, tools, middleware, streaming.
 - `tinyagents-graph` — the durable state-graph runtime.
-- `tinyagents-language` — the `.rag` blueprint format.
+- `tinyagents-tasks` — detached-task stores, registry, completion router and
+  `orchestrate_*` tools (re-exported as `tinyagents_graph::orchestration`).
+- `tinyagents-orchestration` — subagents, teams and workflows.
 - `tinyagents-registry` — the named capability catalog.
 - `tinyagents-session` — durable session history.
+- `tinyagents-runtime` — host-neutral stateful sessions over the harness.
+- `tinyagents-definition` — the host-owned agent definition vocabulary.
+- `tinyagents-live` — live (realtime voice) agent sessions.
 
 The OpenAI-compatible provider (`tinyinference::providers::openai::OpenAiModel`,
 a dependency of `tinyagents-harness`) is compiled in by default, and the build
@@ -44,13 +49,15 @@ Each crate gates its own optional backends:
 
 - `tinyagents-harness`: `sqlite` (the SQLite-backed response cache), `tools`
   (the built-in tool implementations), `multimodal` (image/data-URI handling),
+  `png-optimize`, `media`, `storage-drivers`, `tracing`. `claude-code` and
+  `langfuse` are on by default.
+- `tinyagents-graph`: `sqlite` (`SqliteCheckpointer`), `storage-drivers`,
   `tracing`.
-- `tinyagents-graph`: `sqlite` (`SqliteCheckpointer`), `tracing`.
-- `tinyagents-registry` and `tinyagents-session`: `tracing` only.
-- `tinyagents-language`: no optional features.
+- `tinyagents-session`: `storage-drivers`, `tracing`.
+- `tinyagents-registry` and `tinyagents-orchestration`: `tracing` only.
+- `tinyagents-tasks`, `-runtime`, `-definition`, `-live`: no optional features.
 
-Tracing instrumentation compiles to a no-op unless the `tracing` feature is
-enabled on the crate you're using. Enable what you need:
+Enable what you need:
 
 ```toml
 tinyagents-graph = { path = "../tinyagents-graph", features = ["sqlite"] }
@@ -120,10 +127,11 @@ cargo run -p tinyagents-integration-tests --example openai_chat
 ```
 
 Other offline examples include `complex_graph`, `durable_graph`,
-`resilient_graph`, `agent_loop_tools`, `rag_blueprint`, `goals_and_todos`, and
-`subconscious_loop`; hosted examples include `openai_tools`,
-`openai_structured`, `openai_graph_agent`, `orchestrator_subagents`, and
-`openai_self_blueprint`. See [Examples](Examples).
+`resilient_graph`, `agent_loop_tools`, `goals_and_todos`, and `subconscious_loop`; hosted
+examples include `openai_tools`, `openai_structured`, and
+`openai_graph_agent`. `orchestrator_subagents` lives in the
+`tinyagents-orchestration` package (`cargo run -p tinyagents-orchestration
+--example orchestrator_subagents`). See [Examples](Examples).
 
 ## Crate layout
 
@@ -131,19 +139,27 @@ TinyAgents is organized as a virtual Cargo workspace with `crates/*` members
 and no facade crate. Knowing where each piece lives makes the source easy to
 navigate:
 
+- `crates/tinyagents-definition/` — the host-owned agent definition vocabulary
+  (identity, declared model/tools/delegates, a read-only catalogue seam).
 - `crates/tinyagents-harness/` — provider-neutral model calls, typed tools,
-  middleware, structured output, streaming, usage/cost, retry/limits, cache,
-  memory/embeddings, sub-agents, steering, summarization, and testkit doubles.
+  middleware, structured output, streaming, usage/cost, retry/limits/failover,
+  cache, steering, summarization, typed terminal outcomes, and testkit doubles.
+- `crates/tinyagents-tasks/` — graph-independent detached-task machinery: task
+  stores, `DetachedTaskRegistry`, restart reconciliation, the durable
+  completion router, and the `orchestrate_*` tools.
 - `crates/tinyagents-graph/` — durable typed state graphs with `START`/`END`,
   nodes, edges, conditional routing, commands, `Send` fanout,
   reducers/channels, checkpoints, interrupts, subgraphs, and topology export.
+  `tinyagents_graph::orchestration` re-exports `tinyagents-tasks`.
 - `crates/tinyagents-registry/` — the named capability catalog (models, tools,
-  agents, graphs, routers, reducers) that `.rag` binds by name.
-- `crates/tinyagents-language/` — the declarative `.rag` blueprint language
-  (lexer → parser → compiler).
+  agents, graphs, routers, reducers) and the offline model catalog.
 - `crates/tinyagents-session/` — durable SQLite-backed session history and run
   ledger.
-- `crates/tinyagents-tracing/` — shared, feature-gated tracing macros.
+- `crates/tinyagents-runtime/` — host-neutral stateful sessions over the
+  harness and transcript storage.
+- `crates/tinyagents-orchestration/` — subagent invocation and lifecycle
+  (`SubagentDriver`), teams and workflows.
+- `crates/tinyagents-live/` — live (realtime voice) agent sessions.
 - `crates/tinyagents-integration-tests/` — cross-crate tests (`tests/`) and
   runnable examples (`examples/`); not a library dependency.
 

@@ -182,7 +182,7 @@ self-driving iteration.
 
 The graph runtime is provider-neutral and **does not meter tokens per node**, so
 accounting is *explicit*: the work node (typically a
-[`subagent_node`](Graph-Runtime#sub-agent-nodes-tinyagents_graphsubagent_node)
+[`subagent_node`](Graph-Runtime#sub-agent-nodes-tinyagents_graphsubagent_node) (deprecated; see the orchestration `SubagentDriver`)
 whose output carries usage) writes what it spent into `State`, and the
 caller's `progress` closure reports it to `goal_gate_node` /
 `run_continuation_tick`.

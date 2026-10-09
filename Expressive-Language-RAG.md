@@ -1,5 +1,10 @@
 # Expressive Language (`.rag`)
 
+> **Note:** the `tinyagents-language` crate (`.rag`) and `tinyagents-tracing` are not
+> present on tinyagents `main` (removed in "Remove Rhai and declarative language
+> surfaces" and "remove unused tinyagents-tracing crate"). Material below about
+> `.rag` describes the removed language and is kept for history.
+
 The expressive language is the crate's **declarative blueprint format**,
 implemented by the `tinyagents-language` crate. A `.rag` file describes an
 agent graph — its start node, state channels, nodes, and routing — as compact,

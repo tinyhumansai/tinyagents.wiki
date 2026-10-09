@@ -18,13 +18,17 @@ documentation expectations every change is held to.
   on the OpenAI-compatible adapter in the vendored `tinyinference` crate, but
   it makes no network call unless invoked, and tests that would call it skip
   without a key (see [Live / provider tests](#live--provider-tests)).
-- Optional Cargo features are per-crate, off by default:
+- Optional Cargo features are per-crate:
   - `tinyagents-harness`: `sqlite` (SQLite-backed response cache), `tools`
     (built-in tool implementations), `multimodal` (image/data-URI handling),
+    `png-optimize`, `media`, `storage-drivers`, `tracing`; `claude-code` and
+    `langfuse` are on by default.
+  - `tinyagents-graph`: `sqlite` (`SqliteCheckpointer`), `storage-drivers`,
     `tracing`.
-  - `tinyagents-graph`: `sqlite` (`SqliteCheckpointer`), `tracing`.
-  - `tinyagents-registry`, `tinyagents-session`: `tracing`.
-  - `tinyagents-language`: no optional features.
+  - `tinyagents-session`: `storage-drivers`, `tracing`.
+  - `tinyagents-registry`, `tinyagents-orchestration`: `tracing`.
+  - `tinyagents-tasks`, `tinyagents-runtime`, `tinyagents-definition`,
+    `tinyagents-live`: no optional features.
 
 ## Canonical commands
 
@@ -60,15 +64,18 @@ users have one predictable surface per crate.
 
 ```text
 Cargo.toml                          workspace manifest
+crates/tinyagents-definition/       host-owned agent definition vocabulary
 crates/tinyagents-harness/          provider-neutral model calls, tools,
-                                     middleware, streaming, sub-agents
+                                     middleware, streaming, steering
+crates/tinyagents-tasks/            detached-task stores, registry, completion
+                                     router, orchestrate_* tools
 crates/tinyagents-graph/            durable typed state-graph runtime (nodes,
                                      edges, checkpoints, subgraphs)
-crates/tinyagents-registry/         named capability catalog bound by .rag
-crates/tinyagents-language/         the declarative .rag blueprint language
-                                     (lexer -> parser -> compiler)
+crates/tinyagents-registry/         named capability catalog and model catalog
 crates/tinyagents-session/          durable SQLite-backed session history
-crates/tinyagents-tracing/          shared, feature-gated tracing macros
+crates/tinyagents-runtime/          host-neutral stateful sessions
+crates/tinyagents-orchestration/    subagents, teams, workflows
+crates/tinyagents-live/             live (realtime voice) agent sessions
 crates/tinyagents-integration-tests/  cross-crate tests/ and examples/
 docs/                                design notes and module specs
 wiki/                                this developer-facing wiki
@@ -81,7 +88,10 @@ files. Within each module directory:
 
 - `mod.rs` wires the pieces together and exposes the smallest useful API.
 - `types.rs` holds the module's type definitions.
-- `test.rs` holds module-local unit tests (declared `#[cfg(test)] mod test;`).
+- Unit tests live in a sibling `<module>_tests.rs` file (`mod_tests.rs` beside
+  `mod.rs`, `lib_tests.rs` beside `lib.rs`), declared with
+  `#[cfg(test)]` and `#[path = "<module>_tests.rs"] mod tests;`. Never inline,
+  and never `test.rs`, `tests.rs` or `<module>_test.rs`; see `AGENTS.md`.
 
 Prefer small modules that do one thing well. Public types and traits are
 `PascalCase`; modules, files, functions, methods, fields, and locals are
@@ -108,9 +118,9 @@ that, split it into focused files and link them from the module's
 
 - Cross-crate integration tests go in
   `crates/tinyagents-integration-tests/tests/`, with descriptive names such
-  as `serializes_chat_messages`. This is the only crate with a `tests/`
-  directory; the other crates keep their tests in module-local `test.rs`
-  files instead.
+  as `serializes_chat_messages`. Subagent end-to-end and live tests live with
+  their owner in `crates/tinyagents-orchestration/tests/`; every other crate
+  keeps its unit tests in sibling `*_tests.rs` files.
 - For async behavior, use the existing `tokio` dev-dependency rather than
   introducing another runtime. `futures` is available for driving streams and
   `dotenvy` for example env loading.
@@ -156,7 +166,6 @@ cargo run -p tinyagents-integration-tests --example openai_chat
 cargo run -p tinyagents-integration-tests --example openai_tools
 cargo run -p tinyagents-integration-tests --example openai_structured
 cargo run -p tinyagents-integration-tests --example openai_graph_agent
-cargo run -p tinyagents-integration-tests --example openai_self_blueprint
 ```
 
 Keep tests that perform real network calls opt-in (env-gated) so the default

@@ -27,14 +27,23 @@ and how to develop against the workspace.
 There is no `tinyagents` crate. The workspace is a set of focused crates and a
 consumer depends directly on the ones it needs:
 
+- `tinyagents-definition` — the host-owned agent definition vocabulary
+  (identity, declared model/tools/delegates, a read-only catalogue seam).
 - `tinyagents-harness` — model calls, tools, middleware, structured output,
-  streaming, usage/cost, sub-agents.
+  streaming, usage/cost, steering, typed terminal outcomes.
+- `tinyagents-tasks` — graph-independent detached-task machinery: task stores,
+  `DetachedTaskRegistry`, restart reconciliation, the durable completion
+  router, and the `orchestrate_*` tools.
 - `tinyagents-graph` — the durable typed state-graph runtime.
-- `tinyagents-language` — the `.rag` declarative blueprint format.
-- `tinyagents-registry` — the named capability catalog.
+- `tinyagents-registry` — the named capability catalog and offline model
+  catalog.
 - `tinyagents-session` — durable session history and run ledger.
-- `tinyagents-tracing` — shared, feature-gated tracing macros used by the
-  other crates.
+- `tinyagents-runtime` — host-neutral stateful sessions over the harness and
+  transcript storage.
+- `tinyagents-orchestration` — subagents (`SubagentDriver`, spawn admission,
+  job registry), teams and workflows.
+- `tinyagents-live` — live (realtime voice) agent sessions that run tool calls
+  through the harness pipeline.
 - `tinyagents-integration-tests` — cross-crate tests and the runnable
   examples; not a library dependency.
 
@@ -47,19 +56,19 @@ docs:
 
 1. **[Harness](Harness)** (`crates/tinyagents-harness/`) — provider-neutral
    model calls, typed tools, middleware, structured output, streaming,
-   usage/cost, retry/limits, cache, memory/embeddings, sub-agents, steering,
-   summarization, testkit.
+   usage/cost, retry/limits/failover, cache, steering, summarization, testkit.
 2. **[Graph runtime](Graph-Runtime)** (`crates/tinyagents-graph/`) — durable
    typed state graphs: `START`/`END`, nodes, edges, conditional routing,
    commands, `Send` fanout, reducers/channels, checkpoints, interrupts,
    subgraphs, streaming, topology export, time travel.
 3. **[Registry](Registry)** (`crates/tinyagents-registry/`) — named capability
-   catalog (models, tools, agents, graphs, routers, reducers) that `.rag`
-   binds by name.
-4. **[Expressive language `.rag`](Expressive-Language-RAG)**
-   (`crates/tinyagents-language/`) — a declarative, side-effect-free blueprint
-   format that compiles into the same graph/harness types as hand-written
-   Rust.
+   catalog (models, tools, agents, graphs, routers, reducers) plus the offline
+   model catalog.
+4. **Tasks and orchestration** (`crates/tinyagents-tasks/`,
+   `crates/tinyagents-orchestration/`) — detached-task bookkeeping and the
+   subagent / team / workflow lifecycle built on it; see
+   [Graph Runtime](Graph-Runtime#orchestration-tools-tinyagents_tasks) and
+   [Harness](Harness#sub-agents).
 
 ## Page index
 
@@ -69,7 +78,7 @@ Getting started
 - [Capabilities](Capabilities) — index of crate functionality.
 - [Quick Start](Quick-Start) — install, test, run an example, crate layout.
 - [Examples](Examples) — runnable graph, harness, provider, tool, structured
-  output, sub-agent, and `.rag` examples.
+  output, and sub-agent examples.
 
 Concepts
 
@@ -82,8 +91,8 @@ Modules
 - [Goals and Todos](Goals-and-Todos) — durable goals and the per-thread todo list
   built on the graph runtime.
 - [Registry](Registry) — named capability catalog.
-- [Expressive Language (.rag)](Expressive-Language-RAG) — declarative
-  blueprints.
+- [Expressive Language (.rag)](Expressive-Language-RAG) — historical; the
+  `.rag` language crate is no longer on `main`.
 
 Providers and contributing
 

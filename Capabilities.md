@@ -4,10 +4,11 @@ An index of what each TinyAgents crate exposes, with a link to the page that
 documents it. Start here, find the crate you need, and follow the link.
 
 The workspace has no facade crate:
-[Harness](Harness), [Graph runtime](Graph-Runtime), [Registry](Registry), and
-[Expressive `.rag`](Expressive-Language-RAG) are separate crates, plus
-[Providers](Providers) at the leaves and testkit/conformance helpers for
-tests. See [Architecture](Architecture) for how they depend on each other.
+[Harness](Harness), [Graph runtime](Graph-Runtime), [Registry](Registry),
+the task and orchestration crates (`tinyagents-tasks`,
+`tinyagents-orchestration`), session, runtime, definition and live are separate
+crates, plus [Providers](Providers) at the leaves and testkit/conformance
+helpers for tests. See [Architecture](Architecture) for how they depend on each other.
 
 ## Harness — model calls, tools, control
 
@@ -16,20 +17,21 @@ tests. See [Architecture](Architecture) for how they depend on each other.
 | Agent loop | Default model→tool→model loop with run identity + limits | [Harness](Harness#the-agent-loop-agent_loop) |
 | Provider-neutral model calls | One `ChatModel` trait; `ModelRequest`/`ModelResponse` across hosts | [Harness](Harness#provider-neutral-model-calls) |
 | Model resolution & selection | `ModelRegistry` resolves a call via `ModelSelection`/capabilities | [Harness](Harness#provider-neutral-model-calls) |
-| Typed tools | `Tool` trait with JSON schemas and a `ToolRegistry` | [Harness](Harness#typed-tools-tool) |
+| Typed tools | `Tool` trait with JSON schemas and a `ToolRegistry`; nested `call_tool` (off by default) | [Harness](Harness#typed-tools-tool) |
 | Middleware hooks | before/after hooks around agent, model, and tool calls | [Harness](Harness#middleware-middleware) |
 | Structured output | Extract a typed value via a provider-appropriate strategy | [Harness](Harness#structured-output-structured) |
 | Streaming | Model-delta and event streaming through the loop | [Harness](Harness#streaming-stream) |
 | Usage & cost | Token accounting and pricing roll-ups across the run tree | [Harness](Harness#usage-and-cost-cost) |
-| Limits, retry, fallback | Fail-closed caps, backoff, model fallback, rate limiting | [Harness](Harness#limits-retry-fallback-limits-retry) |
+| Limits, retry, failover | Fail-closed caps, backoff, reason-aware failover, rate limiting | [Harness](Harness#limits-retry-fallback-limits-retry) |
 | Response & prompt cache | Local response cache + provider prompt/KV-cache layout | [Harness](Harness#cache-cache) |
 | Memory & embeddings | Thread memory, vector stores, retrievers | [Harness](Harness#memory-memory) |
-| Sub-agents (agents as tools) | Wrap an agent as a tool; child run one level deeper | [Harness](Harness#sub-agents) |
-| Steering | Typed runtime control (pause/resume/redirect) of a running agent | [Harness](Harness#steering-steering) |
+| Sub-agents (agents as tools) | `tinyagents-orchestration`: `SubagentDriver`, spawn admission, job registry, completion routing | [Harness](Harness#sub-agents) |
+| Steering | Typed runtime control (pause/resume/redirect, opt-in `SwitchModel`) of a running agent | [Harness](Harness#steering-steering) |
 | Summarization | Context-window-aware transcript compaction | [Harness](Harness#summarization-summarization) |
-| Events & run status | In-memory event spine + run status | [Harness](Harness#events-and-observability-events-observability) |
+| Events & run status | In-memory event spine (`TurnStarted`/`TurnCompleted`/`MessageAppended`, tool progress) + run status + typed `TerminalOutcome` | [Harness](Harness#events-and-observability-events-observability) |
 | Durable observability | Journals, status stores, sinks, latency metrics | [Harness](Harness#events-and-observability-events-observability) |
 | Testkit | Fakes, recorders, trajectory assertions | [Harness](Harness#testkit-testkit) |
+| Loop detection | Staged nudge/warn/block/halt on stalled or repeating tool calls | [Harness](Harness#loop-detection-no_progress) |
 
 ## Graph runtime — durable typed workflows
 
@@ -44,9 +46,9 @@ tests. See [Architecture](Architecture) for how they depend on each other.
 | Time travel | Read/fork/update state history against a checkpointer | [Graph Runtime](Graph-Runtime#checkpoints-durability-and-time-travel-tinyagents_graphcheckpoint) |
 | Interrupts & resume | Human-in-the-loop pause and resume with a payload | [Graph Runtime](Graph-Runtime#interrupts-and-resume) |
 | Subgraphs | Embed a compiled graph as a node | [Graph Runtime](Graph-Runtime#subgraphs-tinyagents_graphsubgraph) |
-| Sub-agent nodes | Embed a harness agent as a graph node | [Graph Runtime](Graph-Runtime#sub-agent-nodes-tinyagents_graphsubagent_node) |
+| Sub-agent nodes (deprecated) | Embed a harness agent as a graph node; use `SubagentDriver` instead | [Graph Runtime](Graph-Runtime#sub-agent-nodes-tinyagents_graphsubagent_node) |
 | Recursion policy | Bound depth, per-node visits, and total steps for sub-agent/subgraph chains | [Graph Runtime](Graph-Runtime#nesting-limits-and-the-run-tree-tinyagents_graphrecursion) |
-| Orchestration tools | Model-callable child-task supervision (`orchestrate_*`) | [Graph Runtime](Graph-Runtime#orchestration-tools-tinyagents_graphorchestration) |
+| Orchestration tools | Model-callable child-task supervision (`orchestrate_*`), task stores, detached-task registry, completion router; now in `tinyagents-tasks` | [Graph Runtime](Graph-Runtime#orchestration-tools-tinyagents_tasks) |
 | Goals and todos | A durable `ThreadGoal` and a `TodoList` checklist, exposed as harness tools | [Goals and Todos](Goals-and-Todos) |
 | Streaming & events | `GraphEvent`s + `StreamMode` projections | [Graph Runtime](Graph-Runtime#streaming-and-events-tinyagents_graphstream) |
 | Durable graph observability | Journals, status store, latency metrics | [Graph Runtime](Graph-Runtime#durable-observability-tinyagents_graphobservability) |
@@ -67,7 +69,7 @@ tests. See [Architecture](Architecture) for how they depend on each other.
 
 | Capability | What it does | Where |
 | --- | --- | --- |
-| `.rag` blueprints | Declarative, side-effect-free workflow source that compiles into the same graph/harness types as hand-written Rust | [Expressive Language (.rag)](Expressive-Language-RAG) |
+| `.rag` blueprints (removed from `main`) | Historical: declarative workflow source; the language crate is no longer in the workspace | [Expressive Language (.rag)](Expressive-Language-RAG) |
 
 ## Providers — model backends at the leaves
 

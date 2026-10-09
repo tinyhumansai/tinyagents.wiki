@@ -1,5 +1,10 @@
 # Registry
 
+> **Note:** the `tinyagents-language` crate (`.rag`) and `tinyagents-tracing` are not
+> present on tinyagents `main` (removed in "Remove Rhai and declarative language
+> surfaces" and "remove unused tinyagents-tracing crate"). Material below about
+> `.rag` describes the removed language and is kept for history.
+
 The registry (`crates/tinyagents-registry/`) is the named capability catalog:
 every model, tool, graph, agent, router, and reducer is registered under a
 name, and `.rag` source binds to those names rather than to Rust types. It is
@@ -92,14 +97,12 @@ names, and `names_including_aliases(kind)` lists canonical names and aliases
 `ModelRegistry` from the registered models, binding alias names to the same
 handle. `to_tool_registry()` builds a harness `ToolRegistry` (tools are keyed
 by their own `Tool::name()`, so tool-level aliases are not propagated — a
-tool is always invoked under its canonical name). `capability_resolver()`
-builds the language layer's `CapabilityResolver`, the bridge to `.rag`.
+tool is always invoked under its canonical name).
 
-`CapabilityRegistry<State>` also implements
-`tinyagents_language::capability_resolver::CapabilitySource` and
-`tinyagents_graph::subagent_node::AgentRegistry`, which is what lets a `.rag`
-blueprint resolve capability names and lets a `SubAgentNode` resolve a
-registered `Agent` by name.
+> **Deprecated consumer.** `tinyagents_graph::subagent_node::SubAgentNode`, which
+> resolves a registered agent by name, is deprecated in favour of the
+> orchestration `SubagentDriver` (`tinyagents_orchestration::subagent`); see
+> [Graph Runtime](Graph-Runtime#sub-agent-nodes-tinyagents_graphsubagent_node).
 
 ## Introspection and diagnostics
 
