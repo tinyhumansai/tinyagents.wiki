@@ -240,9 +240,8 @@ A `SubAgent<State, Ctx>` (`subagent::types::SubAgent`) wraps an
 - `SubAgentSession` keeps the same sub-agent alive across turns, accumulating
   a transcript for reuse (for example human-in-the-loop follow-up).
 
-Detached child-agent work is owned by `tinyagents-orchestration`;
-where a graph node embeds another compiled graph instead of a plain harness
-agent. See the `orchestrator_subagents` example.
+Detached child-agent work is owned by `tinyagents-orchestration`.
+See [Examples](Examples) for the currently maintained runnable examples.
 
 ## Steering (`steering`)
 

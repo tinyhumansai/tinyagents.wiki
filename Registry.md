@@ -1,14 +1,14 @@
 # Registry
 
-The registry (`crates/tinyagents-registry/`) is the named capability catalog:
-every model, tool, graph, agent, router, and reducer is registered under a
-name, and `.rag` source binds to those names rather than to Rust types. It is
-what a `.rag` blueprint's model/tool/subgraph references resolve against.
+The registry (`crates/tinyagents-registry/`) is the named capability catalog.
+Models, tools, agents, and host-provided capability descriptors are registered
+under names so a host can inspect and select them without relying on hidden
+process globals.
 
 The registry is explicit, not a hidden global — you own one per application,
-test, tenant, or workspace. It does not execute graph nodes or call
-providers; it answers "which capabilities exist, under what names, and is
-this name allowed?"
+test, tenant, or workspace. It does not execute tools or call providers; it
+answers "which capabilities exist, under what names, and is this name
+allowed?"
 
 Cargo feature: `tracing` only (no default features).
 
@@ -34,7 +34,7 @@ Three submodules:
   | --- | --- | --- |
   | `Model` | `Arc<dyn ChatModel<State>>` | yes |
   | `Tool` | `Arc<dyn Tool<State>>` | yes |
-  | `Graph` | `Blueprint` (a compiled `.rag` graph) | serializable value |
+  | `Graph` | host-provided graph descriptor | no |
   | `Agent` | `Arc<dyn HarnessAgent>` | yes |
   | `Router` | name-only descriptor | no |
   | `Reducer` | name-only descriptor | no |
@@ -66,7 +66,6 @@ that declarative source is validated against; `to_model_registry()` /
 let mut reg = CapabilityRegistry::<()>::new();
 reg.register_model("gpt-4o", model)?;      // duplicate name -> error
 reg.register_tool(tool)?;                   // keyed by Tool::name()
-reg.register_graph_blueprint("triage", blueprint)?;
 reg.register_agent(agent)?;                 // keyed by HarnessAgent::name()
 reg.register_router("route_by_intent")?;    // name-only descriptor
 reg.register_reducer("append_messages")?;   // name-only descriptor
@@ -74,32 +73,26 @@ reg.alias(ComponentKind::Model, "fast", "gpt-4o")?;
 ```
 
 - `register_*` fails with a duplicate-component error if the `(kind, name)`
-  pair already exists; `replace_model` / `replace_tool` /
-  `replace_graph_blueprint` / `replace_agent` overwrite while preserving any
-  richer metadata already attached.
+  pair already exists; `replace_model` / `replace_tool` / `replace_agent`
+  overwrite while preserving any richer metadata already attached.
 - `register_descriptor(kind, name)` backs the name-only kinds.
 - `alias(kind, alias, target)` declares an alternate name; it validates the
   target exists and the alias is free.
 
-**Looking things up:** `model(name)`, `tool(name)`, `graph_blueprint(name)`,
-and `agent(name)` resolve a name (or one alias hop) to a live handle or
-blueprint. `has(kind, name)` answers presence, `names(kind)` lists canonical
-names, and `names_including_aliases(kind)` lists canonical names and aliases
-— the set a `.rag` source may reference. `metadata(kind, name)` returns the
+**Looking things up:** `model(name)`, `tool(name)`, and `agent(name)` resolve a
+name (or one alias hop) to a live handle. `has(kind, name)` answers presence,
+`names(kind)` lists canonical names, and `names_including_aliases(kind)` lists
+canonical names and aliases. `metadata(kind, name)` returns the
 `ComponentMetadata`.
 
 **Handing off to the runtime:** `to_model_registry()` builds a harness
 `ModelRegistry` from the registered models, binding alias names to the same
 handle. `to_tool_registry()` builds a harness `ToolRegistry` (tools are keyed
 by their own `Tool::name()`, so tool-level aliases are not propagated — a
-tool is always invoked under its canonical name). `capability_resolver()`
-builds the language layer's `CapabilityResolver`, the bridge to `.rag`.
+tool is always invoked under its canonical name).
 
-`CapabilityRegistry<State>` also implements
-`tinyagents_language::capability_resolver::CapabilitySource` and
-`tinyagents_registry::AgentRegistry`, which is what lets a `.rag`
-blueprint resolve capability names and lets a `SubAgentNode` resolve a
-registered `Agent` by name.
+`CapabilityRegistry<State>` also implements `tinyagents_registry::AgentRegistry`
+for resolving registered agents by name.
 
 ## Introspection and diagnostics
 
@@ -133,26 +126,6 @@ let diags = reg.diagnostics();
 assert_eq!(diags[0].name, "shared");
 assert!(diags[0].message.contains("multiple kinds"));
 ```
-
-## Binding `.rag` capabilities by name
-
-`CapabilityResolver::from_registry(reg)` snapshots
-`names_including_aliases` for every kind into allow-lists (models, tools,
-subgraphs, routers, reducers). When a `.rag` blueprint names a model, tool,
-subgraph, router, or reducer, the compiler checks it against these
-allow-lists — an unknown reference is a compile error before anything runs.
-Because graphs are registered as `Graph` components, a blueprint can
-reference another blueprint by name as a subgraph.
-
-```mermaid
-flowchart LR
-    Rust[Rust: register_* by name] --> Reg[CapabilityRegistry]
-    Reg -->|names_including_aliases| Res[CapabilityResolver]
-    Rag[".rag source"] -->|references names| Res
-    Res -->|validated| Graph[Graph + Harness runtime]
-```
-
-See [Expressive Language (.rag)](Expressive-Language-RAG).
 
 ## Model routing (`router`)
 
@@ -189,14 +162,12 @@ is compiled into the crate.
 
 ## When to use the registry
 
-Use a `CapabilityRegistry` to compile and validate `.rag` blueprints, to let
-one agent or graph reference another by name instead of hardcoding it, to
-power a discovery UI over available models/tools/graphs, or to hand a
-curated, allow-listed set of models and tools to a harness. Use the model
-catalog for offline cost or capability facts about a model.
+Use a `CapabilityRegistry` to power a discovery UI over available
+models/tools/agents, to resolve agents by name, or to hand a curated,
+allow-listed set of models and tools to a harness. Use the model catalog for
+offline cost or capability facts about a model.
 
 ## See also
 
 - [Architecture](Architecture) — how the crates fit together.
-- [Expressive Language (.rag)](Expressive-Language-RAG) — the language that
-  binds against registered capabilities.
+- [Harness](Harness) — the agent loop that consumes registered models and tools.

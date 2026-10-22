@@ -18,7 +18,6 @@ Provider-neutral agent harness and tools for Rust.
 - [Harness](Harness)
 - [Goals and Todos](Goals-and-Todos)
 - [Registry](Registry)
-- [Expressive Language (.rag)](Expressive-Language-RAG)
 
 **Providers**
 
