@@ -97,7 +97,7 @@ builds the language layer's `CapabilityResolver`, the bridge to `.rag`.
 
 `CapabilityRegistry<State>` also implements
 `tinyagents_language::capability_resolver::CapabilitySource` and
-`tinyagents_graph::subagent_node::AgentRegistry`, which is what lets a `.rag`
+`tinyagents_registry::AgentRegistry`, which is what lets a `.rag`
 blueprint resolve capability names and lets a `SubAgentNode` resolve a
 registered `Agent` by name.
 
@@ -198,6 +198,5 @@ catalog for offline cost or capability facts about a model.
 ## See also
 
 - [Architecture](Architecture) — how the crates fit together.
-- [Graph Runtime](Graph-Runtime) — what registered `Graph` blueprints become.
 - [Expressive Language (.rag)](Expressive-Language-RAG) — the language that
   binds against registered capabilities.

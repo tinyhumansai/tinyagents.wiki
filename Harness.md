@@ -3,7 +3,7 @@
 The harness (`crates/tinyagents-harness/`) is the model/tool orchestration
 layer: the agent loop, provider-neutral model calls, typed tools, middleware,
 structured output, streaming, usage/cost accounting, and observability. It
-does not depend on the graph runtime — you can run a harness agent on its own,
+runs as a standalone model and tool loop,
 without building a graph.
 
 Message, model-request/response, provider, and embedding types are not owned
@@ -240,7 +240,7 @@ A `SubAgent<State, Ctx>` (`subagent::types::SubAgent`) wraps an
 - `SubAgentSession` keeps the same sub-agent alive across turns, accumulating
   a transcript for reuse (for example human-in-the-loop follow-up).
 
-The graph equivalent is `tinyagents_graph::subagent_node` (`SubAgentNode`),
+Detached child-agent work is owned by `tinyagents-orchestration`;
 where a graph node embeds another compiled graph instead of a plain harness
 agent. See the `orchestrator_subagents` example.
 
@@ -305,8 +305,8 @@ client
 
 `LangfuseClient::proxy` sends through a backend `/telemetry/langfuse/ingestion`
 endpoint with bearer auth; `LangfuseClient::direct(langfuse_url, public_key,
-secret_key)` talks to Langfuse directly. `tinyagents_graph::GraphLangfuseExporter`
-reuses the same transport for graph runs (see [Graph Runtime](Graph-Runtime)).
+secret_key)` talks to Langfuse directly.
+reuses the same transport for every agent run.
 
 ## Prompt templates (`prompt`)
 
@@ -382,6 +382,5 @@ the estimate against provider-reported usage.
 
 ## See also
 
-- [Graph Runtime](Graph-Runtime) — durable typed state graphs and subgraphs.
 - [Providers](Providers) — configuring hosted providers.
 - [Examples](Examples) — annotated, runnable catalog.
